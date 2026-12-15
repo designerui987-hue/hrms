@@ -176,12 +176,15 @@ export const SYNTHETIC_EMPLOYEE_IMPORT_ROWS: readonly SyntheticEmployeeImportRow
   },
 ];
 
+export type DateFormatHint = 'AUTO' | 'DD/MM/YYYY' | 'MM/DD/YYYY';
+
 export interface ParsedWorkbookResult {
   sheetName: string;
   rawHeaders: string[];
-  rawRows: Array<Record<string, string>>;
+  rawRows: Array<Record<string, unknown>>;
   suggestedMapping: Partial<Record<BulkImportCanonicalField, string>>;
   fileChecksum: string;
+  date1904: boolean;
 }
 
 export interface ValidatedImportRow {
@@ -215,26 +218,157 @@ export interface BulkImportResponse {
 const DISALLOWED_HEADER_PATTERN = /password|passcode|pan|aadhaar|aadhar|bank|ifsc|accountnumber|ssn|secret/i;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE_REGEX = /^[a-zA-Z0-9_-]{2,40}$/;
-const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_TYPES = new Set(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN']);
 const VALID_STATUSES = new Set(['ACTIVE', 'ON_LEAVE', 'INACTIVE', 'EXITED']);
 
 const FIELD_SYNONYMS: Record<BulkImportCanonicalField, string[]> = {
-  employeeCode: ['employeecode', 'employee_code', 'employeeid', 'employee_id', 'empcode', 'code'],
-  firstName: ['firstname', 'first_name', 'givenname'],
-  lastName: ['lastname', 'last_name', 'surname', 'familyname'],
-  workEmail: ['workemail', 'work_email', 'email', 'companyemail', 'officialemail'],
+  employeeCode: ['employee_code', 'employeecode', 'employee_id', 'employeeid', 'emp_code', 'empcode', 'code'],
+  firstName: ['first_name', 'firstname', 'given_name', 'givenname'],
+  lastName: ['last_name', 'lastname', 'surname', 'family_name', 'familyname'],
+  workEmail: ['work_email', 'workemail', 'email', 'company_email', 'companyemail', 'official_email', 'officialemail'],
   department: ['department', 'dept'],
-  designation: ['designation', 'title', 'jobtitle', 'role_title'],
-  managerEmployeeCode: ['manageremployeecode', 'manager_employee_code', 'managerid', 'manager_id', 'managercode'],
-  joiningDate: ['joiningdate', 'joining_date', 'doj', 'startdate'],
-  employmentType: ['employmenttype', 'employment_type', 'emptype'],
-  employmentStatus: ['employmentstatus', 'employment_status', 'status'],
-  workLocation: ['worklocation', 'work_location', 'location', 'city', 'office'],
+  designation: ['designation', 'title', 'job_title', 'jobtitle', 'role_title'],
+  managerEmployeeCode: ['manager_employee_code', 'manageremployeecode', 'manager_id', 'managerid', 'manager_code', 'managercode'],
+  joiningDate: ['joining_date', 'joiningdate', 'date_of_joining', 'dateofjoining', 'doj', 'start_date', 'startdate'],
+  employmentType: ['employment_type', 'employmenttype', 'emp_type', 'emptype'],
+  employmentStatus: ['employment_status', 'employmentstatus', 'status'],
+  workLocation: ['work_location', 'worklocation', 'location', 'city', 'office'],
 };
 
-function normalizeHeaderKey(header: string): string {
-  return header.trim().toLowerCase().replace(/[\s-]+/g, '_');
+export function normalizeHeaderKey(header: string): string {
+  return header
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 1900 || year > 9999 || month < 1 || month > 12 || day < 1) return false;
+  const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= daysInMonth[month - 1];
+}
+
+function formatIsoDate(year: number, month: number, day: number): string {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+export function normalizeExcelDateToIso(
+  value: unknown,
+  options?: { date1904?: boolean; dateFormatHint?: DateFormatHint }
+): { ok: true; isoDate: string } | { ok: false; error: string } {
+  const dateFormatHint = options?.dateFormatHint ?? 'AUTO';
+  const date1904 = Boolean(options?.date1904);
+
+  if (value === null || value === undefined) {
+    return { ok: false, error: 'Missing joiningDate' };
+  }
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) {
+      return { ok: false, error: 'Invalid Date value for joiningDate' };
+    }
+    const useUtc =
+      (value.getUTCHours() === 0 && value.getUTCMinutes() === 0 && value.getUTCSeconds() === 0) ||
+      !(value.getHours() === 0 && value.getMinutes() === 0 && value.getSeconds() === 0);
+    const y = useUtc ? value.getUTCFullYear() : value.getFullYear();
+    const m = (useUtc ? value.getUTCMonth() : value.getMonth()) + 1;
+    const d = useUtc ? value.getUTCDate() : value.getDate();
+    if (!isValidCalendarDate(y, m, d)) {
+      return { ok: false, error: 'Invalid calendar Date for joiningDate' };
+    }
+    return { ok: true, isoDate: formatIsoDate(y, m, d) };
+  }
+
+  if (typeof value === 'number' || (typeof value === 'string' && /^\d+(\.\d+)?$/.test(value.trim()))) {
+    const serial = typeof value === 'number' ? value : Number(value.trim());
+    if (!Number.isFinite(serial) || serial < 1 || serial > 2958465) {
+      return { ok: false, error: `Invalid Excel serial date "${String(value)}" for joiningDate` };
+    }
+    const wholeDays = Math.floor(serial);
+    if (!date1904 && wholeDays === 60) {
+      // Excel 1900 date system treats serial 60 as non-existent 1900-02-29
+      return { ok: false, error: `Invalid Excel serial date "${String(value)}" (1900-02-29 does not exist)` };
+    }
+    const baseMs = date1904
+      ? Date.UTC(1904, 0, 1) + wholeDays * 86400000
+      : Date.UTC(1899, 11, wholeDays < 60 ? 31 : 30) + wholeDays * 86400000;
+    const dt = new Date(baseMs);
+    const y = dt.getUTCFullYear();
+    const m = dt.getUTCMonth() + 1;
+    const d = dt.getUTCDate();
+    if (!isValidCalendarDate(y, m, d)) {
+      return { ok: false, error: `Invalid Excel serial date "${String(value)}" for joiningDate` };
+    }
+    return { ok: true, isoDate: formatIsoDate(y, m, d) };
+  }
+
+  const str = String(value).trim();
+  if (!str) {
+    return { ok: false, error: 'Missing joiningDate' };
+  }
+
+  // ISO YYYY-MM-DD or YYYY/MM/DD
+  const isoMatch = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(str);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    if (!isValidCalendarDate(y, m, d)) {
+      return { ok: false, error: `Invalid joiningDate "${str}"` };
+    }
+    return { ok: true, isoDate: formatIsoDate(y, m, d) };
+  }
+
+  // DD-MM-YYYY, DD/MM/YYYY, or MM/DD/YYYY
+  const dmyMatch = /^(\d{1,2})([-/])(\d{1,2})\2(\d{4})$/.exec(str);
+  if (dmyMatch) {
+    const p1 = Number(dmyMatch[1]);
+    const p2 = Number(dmyMatch[3]);
+    const year = Number(dmyMatch[4]);
+
+    let day: number;
+    let month: number;
+
+    if (dateFormatHint === 'DD/MM/YYYY') {
+      day = p1;
+      month = p2;
+    } else if (dateFormatHint === 'MM/DD/YYYY') {
+      month = p1;
+      day = p2;
+    } else {
+      if (p1 > 12 && p2 <= 12) {
+        day = p1;
+        month = p2;
+      } else if (p1 <= 12 && p2 > 12) {
+        month = p1;
+        day = p2;
+      } else if (p1 <= 12 && p2 <= 12) {
+        if (p1 === p2) {
+          day = p1;
+          month = p2;
+        } else {
+          return {
+            ok: false,
+            error: `Ambiguous joiningDate "${str}". Select DD/MM/YYYY or MM/DD/YYYY format, or use YYYY-MM-DD.`,
+          };
+        }
+      } else {
+        return { ok: false, error: `Invalid joiningDate "${str}"` };
+      }
+    }
+
+    if (!isValidCalendarDate(year, month, day)) {
+      return { ok: false, error: `Invalid calendar joiningDate "${str}"` };
+    }
+    return { ok: true, isoDate: formatIsoDate(year, month, day) };
+  }
+
+  return { ok: false, error: `Invalid joiningDate "${str}" (expected YYYY-MM-DD)` };
 }
 
 export function buildBulkImportTemplateWorkbook(includeSyntheticSample = true): XLSX.WorkBook {
@@ -339,15 +473,16 @@ export function parseEmployeeExcelBuffer(buffer: ArrayBuffer): ParsedWorkbookRes
     throw new Error(`Disallowed sensitive column "${forbidden}" detected. Remove passwords, PAN, Aadhaar, or bank columns before uploading.`);
   }
 
-  const rawRows: Array<Record<string, string>> = [];
+  const rawRows: Array<Record<string, unknown>> = [];
   for (let r = 1; r < matrix.length; r++) {
     const rowArr = matrix[r] ?? [];
-    const obj: Record<string, string> = {};
+    const obj: Record<string, unknown> = {};
     let hasValue = false;
     rawHeaders.forEach((h, idx) => {
-      const val = String(rowArr[idx] ?? '').trim();
-      if (val) hasValue = true;
-      obj[h] = val;
+      const cell = rowArr[idx];
+      const strVal = cell instanceof Date ? cell.toISOString() : String(cell ?? '').trim();
+      if (strVal) hasValue = true;
+      obj[h] = cell instanceof Date || typeof cell === 'number' ? cell : String(cell ?? '').trim();
     });
     if (hasValue) {
       rawRows.push(obj);
@@ -359,14 +494,27 @@ export function parseEmployeeExcelBuffer(buffer: ArrayBuffer): ParsedWorkbookRes
   }
 
   const suggestedMapping: Partial<Record<BulkImportCanonicalField, string>> = {};
+  const usedHeaders = new Set<string>();
   for (const field of BULK_IMPORT_HEADERS) {
+    const canonicalNorm = normalizeHeaderKey(field);
     const synonyms = FIELD_SYNONYMS[field];
-    const match = rawHeaders.find((h) => {
-      const norm = normalizeHeaderKey(h);
-      return norm === field.toLowerCase() || synonyms.includes(norm.replace(/_/g, '')) || synonyms.includes(norm);
-    });
+
+    // Pass 1: exact normalized match to canonical field
+    let match = rawHeaders.find(
+      (h) => !usedHeaders.has(h) && normalizeHeaderKey(h) === canonicalNorm
+    );
+    // Pass 2: synonym match (handles underscores, spaces, camelCase)
+    if (!match) {
+      match = rawHeaders.find((h) => {
+        if (usedHeaders.has(h)) return false;
+        const norm = normalizeHeaderKey(h);
+        const compact = norm.replace(/_/g, '');
+        return synonyms.includes(norm) || synonyms.includes(compact);
+      });
+    }
     if (match) {
       suggestedMapping[field] = match;
+      usedHeaders.add(match);
     }
   }
 
@@ -376,13 +524,15 @@ export function parseEmployeeExcelBuffer(buffer: ArrayBuffer): ParsedWorkbookRes
     rawRows,
     suggestedMapping,
     fileChecksum: computeSimpleChecksum(buffer),
+    date1904: Boolean(wb.Workbook?.WBProps?.date1904),
   };
 }
 
 export function validateMappedEmployeeRows(
-  rawRows: Array<Record<string, string>>,
+  rawRows: Array<Record<string, unknown>>,
   mapping: Partial<Record<BulkImportCanonicalField, string>>,
-  existingEmployees: Array<{ employeeId: string; workEmail: string }>
+  existingEmployees: Array<{ employeeId: string; workEmail: string }>,
+  options?: { date1904?: boolean; dateFormatHint?: DateFormatHint }
 ): ValidatedImportRow[] {
   const existingCodes = new Set(existingEmployees.map((e) => e.employeeId.trim().toUpperCase()));
   const existingEmails = new Set(existingEmployees.map((e) => e.workEmail.trim().toLowerCase()));
@@ -398,9 +548,13 @@ export function validateMappedEmployeeRows(
   const seenEmails = new Set<string>();
 
   return rawRows.map((raw, idx) => {
-    const getVal = (field: BulkImportCanonicalField) => {
+    const getRaw = (field: BulkImportCanonicalField): unknown => {
       const col = mapping[field];
-      return col ? String(raw[col] ?? '').trim() : '';
+      return col ? raw[col] : '';
+    };
+    const getVal = (field: BulkImportCanonicalField) => {
+      const val = getRaw(field);
+      return val === null || val === undefined ? '' : String(val).trim();
     };
 
     const employeeCode = getVal('employeeCode').toUpperCase();
@@ -410,7 +564,13 @@ export function validateMappedEmployeeRows(
     const department = getVal('department');
     const designation = getVal('designation');
     const managerEmployeeCode = getVal('managerEmployeeCode').toUpperCase();
-    const joiningDate = getVal('joiningDate');
+    const rawJoiningDate = getRaw('joiningDate');
+    const dateResult = normalizeExcelDateToIso(rawJoiningDate, options);
+    const joiningDate = dateResult.ok
+      ? dateResult.isoDate
+      : rawJoiningDate instanceof Date
+        ? ''
+        : String(rawJoiningDate ?? '').trim();
     const employmentType = (getVal('employmentType') || 'FULL_TIME').toUpperCase();
     const employmentStatus = (getVal('employmentStatus') || 'ACTIVE').toUpperCase();
     const workLocation = getVal('workLocation');
@@ -438,8 +598,8 @@ export function validateMappedEmployeeRows(
       errors.push(`Duplicate workEmail "${workEmail}" in file`);
     }
 
-    if (!ISO_DATE_REGEX.test(joiningDate) || Number.isNaN(Date.parse(joiningDate))) {
-      errors.push('Invalid joiningDate (expected YYYY-MM-DD)');
+    if (!dateResult.ok) {
+      errors.push(dateResult.error);
     }
     if (!VALID_TYPES.has(employmentType)) {
       errors.push(`Invalid employmentType "${employmentType}"`);

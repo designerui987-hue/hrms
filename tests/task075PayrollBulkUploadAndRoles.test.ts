@@ -10,6 +10,8 @@ import {
   SYNTHETIC_EMPLOYEE_IMPORT_ROWS,
   buildBulkImportTemplateWorkbook,
   computeSimpleChecksum,
+  normalizeExcelDateToIso,
+  normalizeHeaderKey,
   parseEmployeeExcelBuffer,
   validateMappedEmployeeRows,
 } from '../src/services/employeeBulkImportService';
@@ -202,5 +204,160 @@ describe('TASK 07.5: Payroll Edge Functions, Excel Bulk Upload & 8-Role Screen M
     assert.equal(getRoleScreenSpec('PAYROLL_REVIEWER')?.canPreparePayroll, false);
     assert.equal(getRoleScreenSpec('EMPLOYEE')?.canViewOwnPayslipsOnly, true);
     assert.equal(getRoleScreenSpec('EMPLOYEE')?.canBulkImportEmployees, false);
+  });
+
+  it('9. TASK 07.5.1: Automatically maps date_of_joining, joining_date, joiningDate, and variants without duplicate mapping', () => {
+    assert.equal(normalizeHeaderKey('  Date Of Joining  '), 'date_of_joining');
+    assert.equal(normalizeHeaderKey('dateOfJoining'), 'date_of_joining');
+    assert.equal(normalizeHeaderKey('joiningDate'), 'joining_date');
+
+    for (const colName of [
+      'joining_date',
+      'joiningDate',
+      'joining date',
+      'date_of_joining',
+      'dateOfJoining',
+      'date of joining',
+    ]) {
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet([
+        {
+          employee_code: 'VET-1001',
+          first_name: 'Aarav',
+          last_name: 'Sharma',
+          work_email: 'aarav.sharma@example.com',
+          department: 'Engineering',
+          designation: 'Manager',
+          [colName]: '2024-04-08',
+          work_location: 'Hyderabad',
+        },
+      ]);
+      XLSX.utils.book_append_sheet(wb, ws, 'Employee_Import');
+      const parsed = parseEmployeeExcelBuffer(workbookToArrayBuffer(wb));
+      assert.equal(parsed.suggestedMapping.joiningDate, colName, `Expected auto-map for "${colName}"`);
+
+      // Ensure no source column is mapped to two different canonical fields
+      const mappedSources = Object.values(parsed.suggestedMapping).filter(Boolean);
+      assert.equal(new Set(mappedSources).size, mappedSources.length);
+    }
+  });
+
+  it('10. TASK 07.5.1: Validates all 10 sample employees with date_of_joining headers (and attached workbook if present)', () => {
+    const sampleRows = SYNTHETIC_EMPLOYEE_IMPORT_ROWS.map((r, idx) => ({
+      employee_code: `VET-${1001 + idx}`,
+      first_name: r.firstName,
+      last_name: r.lastName,
+      work_email: `vet${1001 + idx}@example.com`,
+      department: r.department,
+      designation: r.designation,
+      employment_type: r.employmentType,
+      date_of_joining: r.joiningDate,
+      manager_employee_code: idx === 0 ? '' : 'VET-1001',
+      work_location: r.workLocation,
+      employment_status: r.employmentStatus,
+    }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sampleRows), 'Employee_Import');
+    const parsed = parseEmployeeExcelBuffer(workbookToArrayBuffer(wb));
+    assert.equal(parsed.suggestedMapping.joiningDate, 'date_of_joining');
+    const validated = validateMappedEmployeeRows(parsed.rawRows, parsed.suggestedMapping, []);
+    assert.equal(validated.length, 10);
+    assert.equal(validated.filter((r) => r.isValid).length, 10);
+
+    // Also verify the actual attached workbook if available on the local machine
+    const localSamplePath = 'C:/Users/TT-USER/Downloads/VetanOS_TASK_07_5_Employee_Bulk_Upload_Sample.xlsx';
+    if (fs.existsSync(localSamplePath)) {
+      const fileBuf = fs.readFileSync(localSamplePath);
+      const ab = fileBuf.buffer.slice(fileBuf.byteOffset, fileBuf.byteOffset + fileBuf.byteLength);
+      const diskParsed = parseEmployeeExcelBuffer(ab);
+      assert.equal(diskParsed.suggestedMapping.joiningDate, 'date_of_joining');
+      const diskValidated = validateMappedEmployeeRows(diskParsed.rawRows, diskParsed.suggestedMapping, []);
+      assert.equal(diskValidated.length, 10);
+      assert.equal(diskValidated.filter((r) => r.isValid).length, 10);
+    }
+  });
+
+  it('11. TASK 07.5.1: Parses Excel serial dates, JS Date objects, ISO, unambiguous DD-MM-YYYY/DD/MM/YYYY, and leap years', () => {
+    // Excel serial 45672 in 1900 date system === 2025-01-15
+    assert.deepEqual(normalizeExcelDateToIso(45672), { ok: true, isoDate: '2025-01-15' });
+    // Excel serial string
+    assert.deepEqual(normalizeExcelDateToIso('45672'), { ok: true, isoDate: '2025-01-15' });
+    // JS Date UTC midnight (must not shift calendar day in IST/other timezones)
+    assert.deepEqual(normalizeExcelDateToIso(new Date(Date.UTC(2024, 3, 8))), {
+      ok: true,
+      isoDate: '2024-04-08',
+    });
+    // Valid ISO
+    assert.deepEqual(normalizeExcelDateToIso('2024-04-08'), { ok: true, isoDate: '2024-04-08' });
+    // Unambiguous DD-MM-YYYY and DD/MM/YYYY (day > 12)
+    assert.deepEqual(normalizeExcelDateToIso('15-01-2025'), { ok: true, isoDate: '2025-01-15' });
+    assert.deepEqual(normalizeExcelDateToIso('25/12/2024'), { ok: true, isoDate: '2024-12-25' });
+    // Unambiguous MM/DD/YYYY (second part > 12)
+    assert.deepEqual(normalizeExcelDateToIso('04/25/2024'), { ok: true, isoDate: '2024-04-25' });
+    // Valid leap year
+    assert.deepEqual(normalizeExcelDateToIso('2024-02-29'), { ok: true, isoDate: '2024-02-29' });
+  });
+
+  it('12. TASK 07.5.1: Rejects invalid dates, non-leap Feb 29, empty dates, and ambiguous dates unless explicitly configured', () => {
+    assert.equal(normalizeExcelDateToIso('').ok, false);
+    assert.equal(normalizeExcelDateToIso(null).ok, false);
+    assert.equal(normalizeExcelDateToIso('2025-02-29').ok, false);
+    assert.equal(normalizeExcelDateToIso('2025-13-01').ok, false);
+    assert.equal(normalizeExcelDateToIso('not-a-date').ok, false);
+    // Excel 1900 fake leap day serial 60 -> 1900-02-29 (invalid calendar date)
+    assert.equal(normalizeExcelDateToIso(60).ok, false);
+
+    // Ambiguous 05/06/2025 rejected in AUTO mode
+    const ambig = normalizeExcelDateToIso('05/06/2025', { dateFormatHint: 'AUTO' });
+    assert.equal(ambig.ok, false);
+    if (!ambig.ok) {
+      assert.match(ambig.error, /Ambiguous/i);
+    }
+
+    // Explicitly configured format resolves ambiguous dates deterministically
+    assert.deepEqual(normalizeExcelDateToIso('05/06/2025', { dateFormatHint: 'DD/MM/YYYY' }), {
+      ok: true,
+      isoDate: '2025-06-05',
+    });
+    assert.deepEqual(normalizeExcelDateToIso('05/06/2025', { dateFormatHint: 'MM/DD/YYYY' }), {
+      ok: true,
+      isoDate: '2025-05-06',
+    });
+  });
+
+  it('13. TASK 07.5.1: Manual column remapping immediately revalidates rows', () => {
+    const rawRows = [
+      {
+        employee_code: 'VET-2001',
+        first_name: 'Neha',
+        last_name: 'Kapoor',
+        work_email: 'neha.kapoor@example.com',
+        department: 'HR',
+        designation: 'HRBP',
+        custom_start_col: '2025-03-03',
+        work_location: 'Pune',
+      },
+    ];
+    const initialMapping = {
+      employeeCode: 'employee_code',
+      firstName: 'first_name',
+      lastName: 'last_name',
+      workEmail: 'work_email',
+      department: 'department',
+      designation: 'designation',
+      workLocation: 'work_location',
+      joiningDate: undefined,
+    };
+    const before = validateMappedEmployeeRows(rawRows, initialMapping, []);
+    assert.equal(before[0].isValid, false);
+    assert.ok(before[0].errors.some((e) => /Missing joiningDate/i.test(e)));
+
+    const after = validateMappedEmployeeRows(
+      rawRows,
+      { ...initialMapping, joiningDate: 'custom_start_col' },
+      []
+    );
+    assert.equal(after[0].isValid, true);
+    assert.equal(after[0].joiningDate, '2025-03-03');
   });
 });

@@ -12,6 +12,7 @@ import {
   BULK_IMPORT_HEADERS,
   BulkImportCanonicalField,
   BulkImportResponse,
+  DateFormatHint,
   ParsedWorkbookResult,
   ValidatedImportRow,
   callBulkImportEmployees,
@@ -30,6 +31,7 @@ export function EmployeeBulkImportPanel() {
   const [fileName, setFileName] = useState<string>('');
   const [parsed, setParsed] = useState<ParsedWorkbookResult | null>(null);
   const [mapping, setMapping] = useState<Partial<Record<BulkImportCanonicalField, string>>>({});
+  const [dateFormatHint, setDateFormatHint] = useState<DateFormatHint>('AUTO');
   const [filterMode, setFilterMode] = useState<'all' | 'valid' | 'errors'>('all');
   const [parseError, setParseError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
@@ -53,8 +55,11 @@ export function EmployeeBulkImportPanel() {
 
   const validatedRows: ValidatedImportRow[] = useMemo(() => {
     if (!parsed) return [];
-    return validateMappedEmployeeRows(parsed.rawRows, mapping, existingEmployees);
-  }, [parsed, mapping, existingEmployees]);
+    return validateMappedEmployeeRows(parsed.rawRows, mapping, existingEmployees, {
+      date1904: parsed.date1904,
+      dateFormatHint,
+    });
+  }, [parsed, mapping, existingEmployees, dateFormatHint]);
 
   const validRows = useMemo(() => validatedRows.filter((r) => r.isValid), [validatedRows]);
   const invalidRows = useMemo(() => validatedRows.filter((r) => !r.isValid), [validatedRows]);
@@ -247,6 +252,23 @@ export function EmployeeBulkImportPanel() {
                     </option>
                   ))}
                 </select>
+                {field === 'joiningDate' && (
+                  <div className="mt-1.5 space-y-1">
+                    <div className="text-[11px] text-[#7b7f8a]">
+                      Accepts Excel serials, Date cells, YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY
+                    </div>
+                    <select
+                      aria-label="Joining date format"
+                      value={dateFormatHint}
+                      onChange={(e) => setDateFormatHint(e.target.value as DateFormatHint)}
+                      className="w-full h-[28px] px-2 border border-[#e6e7ea] bg-[#fafbfc] text-[11.5px] text-[#5c606b]"
+                    >
+                      <option value="AUTO">Date format: Auto (ISO / Excel / Unambiguous)</option>
+                      <option value="DD/MM/YYYY">Date format: DD/MM/YYYY</option>
+                      <option value="MM/DD/YYYY">Date format: MM/DD/YYYY</option>
+                    </select>
+                  </div>
+                )}
               </div>
             ))}
           </div>

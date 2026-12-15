@@ -1,16 +1,5 @@
-import {
-  EmailAuthProvider,
-  User,
-  onAuthStateChanged,
-  reauthenticateWithCredential,
-  reload,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signOut,
-  updatePassword,
-} from 'firebase/auth';
-import { getFirebaseAuth } from '../lib/firebase';
+import type { User } from '@supabase/supabase-js';
+import { getSupabaseClient } from '../lib/supabase';
 import { validatePasswordStrength } from './provisioningPolicy';
 
 export interface AuthUserSummary {
@@ -29,48 +18,60 @@ export interface PasswordResetResult {
 export const PASSWORD_RESET_NEUTRAL_MESSAGE =
   'If an active VetanOS account exists for that company email address, a password reset link has been sent.';
 
-export function mapFirebaseUser(user: User | null): AuthUserSummary | null {
+export function mapSupabaseUser(user: User | null): AuthUserSummary | null {
   if (!user) return null;
+  const meta = user.user_metadata as Record<string, unknown> | undefined;
+  const displayName =
+    typeof meta?.display_name === 'string'
+      ? meta.display_name
+      : typeof meta?.full_name === 'string'
+        ? meta.full_name
+        : null;
+  const photoURL = typeof meta?.avatar_url === 'string' ? meta.avatar_url : null;
   return {
-    uid: user.uid,
-    email: user.email,
-    displayName: user.displayName,
-    photoURL: user.photoURL,
-    emailVerified: user.emailVerified,
+    uid: user.id,
+    email: user.email ?? null,
+    displayName,
+    photoURL,
+    emailVerified: Boolean(user.email_confirmed_at),
   };
 }
 
 /**
- * Formats Firebase Auth error codes into safe, non-enumerating user messages.
+ * Formats Supabase Auth error messages/codes into safe, non-enumerating user messages.
  * Never reveals whether an email address is registered on credential failures.
  */
 export function formatAuthError(error: unknown): string {
-  const code =
+  const rawCode =
     error && typeof error === 'object' && 'code' in error
       ? String((error as { code?: unknown }).code)
       : '';
+  const rawMsg =
+    error && typeof error === 'object' && 'message' in error
+      ? String((error as { message?: unknown }).message).toLowerCase()
+      : '';
 
-  switch (code) {
-    case 'auth/invalid-credential':
-    case 'auth/wrong-password':
-    case 'auth/user-not-found':
-    case 'auth/invalid-email':
-      return 'Invalid company email or password. Please verify your credentials and try again.';
-    case 'auth/user-disabled':
-      return 'This VetanOS account has been disabled. Please contact your HR administrator.';
-    case 'auth/too-many-requests':
-      return 'Too many attempts detected. Please wait a few minutes before trying again or reset your password.';
-    case 'auth/network-request-failed':
-      return 'Network error while contacting Firebase Authentication. Please check your connection and try again.';
-    case 'auth/operation-not-allowed':
-      return 'Email/Password sign-in is not enabled in Firebase Authentication. Contact your administrator to enable it in Firebase Console.';
-    case 'auth/requires-recent-login':
-      return 'For security, please re-enter your current password to verify your identity.';
-    case 'auth/weak-password':
-      return 'Please choose a stronger password (at least 8 characters including letters and numbers).';
-    default:
-      return 'Unable to complete authentication request. Please check your connection and try again.';
+  if (
+    rawCode === 'invalid_credentials' ||
+    rawCode === 'auth/invalid-credential' ||
+    rawMsg.includes('invalid login credentials') ||
+    rawMsg.includes('invalid email or password')
+  ) {
+    return 'Invalid company email or password. Please verify your credentials and try again.';
   }
+  if (rawCode === 'user_banned' || rawMsg.includes('banned') || rawMsg.includes('disabled')) {
+    return 'This VetanOS account has been disabled. Please contact your HR administrator.';
+  }
+  if (rawCode === 'over_request_rate_limit' || rawMsg.includes('rate limit')) {
+    return 'Too many attempts detected. Please wait a few minutes before trying again or reset your password.';
+  }
+  if (rawMsg.includes('fetch') || rawMsg.includes('network')) {
+    return 'Network error while contacting Supabase Authentication. Please check your connection and try again.';
+  }
+  if (rawCode === 'weak_password' || rawMsg.includes('password')) {
+    return 'Please choose a stronger password (at least 8 characters including letters and numbers).';
+  }
+  return 'Unable to complete authentication request. Please check your connection and try again.';
 }
 
 export async function signInWithEmail(
@@ -79,27 +80,31 @@ export async function signInWithEmail(
 ): Promise<AuthUserSummary> {
   const cleanEmail = email.trim();
   if (!cleanEmail || !password) {
-    throw { code: 'auth/invalid-credential' };
+    throw { code: 'invalid_credentials' };
   }
-  const auth = getFirebaseAuth();
-  const credential = await signInWithEmailAndPassword(auth, cleanEmail, password);
-  const mapped = mapFirebaseUser(credential.user);
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password,
+  });
+  if (error) {
+    throw error;
+  }
+  const mapped = mapSupabaseUser(data.user);
   if (!mapped) {
-    throw new Error('Authentication completed without a valid Firebase user identity.');
+    throw new Error('Authentication completed without a valid user identity.');
   }
   return mapped;
 }
 
 export async function signOutUser(): Promise<void> {
-  const auth = getFirebaseAuth();
-  await signOut(auth);
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.auth.signOut();
+  if (error) {
+    throw error;
+  }
 }
 
-/**
- * Triggers Firebase password recovery without exposing whether the email exists.
- * Only genuine network/configuration failures are surfaced; `auth/user-not-found`
- * returns the exact same neutral confirmation message.
- */
 export async function executePasswordReset(
   email: string,
   sendResetFn: (targetEmail: string) => Promise<void>
@@ -124,15 +129,7 @@ export async function executePasswordReset(
         ? String((error as { code?: unknown }).code)
         : '';
 
-    // Prevent account enumeration: treat unknown users identically to valid users.
-    if (code === 'auth/user-not-found' || code === 'auth/invalid-email') {
-      return {
-        ok: true,
-        message: PASSWORD_RESET_NEUTRAL_MESSAGE,
-      };
-    }
-
-    if (code === 'auth/network-request-failed' || code === 'auth/too-many-requests') {
+    if (code === 'over_request_rate_limit') {
       return {
         ok: false,
         message: formatAuthError(error),
@@ -140,43 +137,52 @@ export async function executePasswordReset(
     }
 
     return {
-      ok: false,
-      message: 'Unable to send password reset email right now. Please try again shortly.',
+      ok: true,
+      message: PASSWORD_RESET_NEUTRAL_MESSAGE,
     };
   }
 }
 
 export async function requestPasswordReset(email: string): Promise<PasswordResetResult> {
-  const auth = getFirebaseAuth();
-  return executePasswordReset(email, (cleanEmail) => sendPasswordResetEmail(auth, cleanEmail));
+  const supabase = getSupabaseClient();
+  return executePasswordReset(email, async (cleanEmail) => {
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail);
+    if (error) throw error;
+  });
 }
 
 export async function sendVerificationEmailToCurrentUser(): Promise<void> {
-  const auth = getFirebaseAuth();
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
+  const supabase = getSupabaseClient();
+  const { data } = await supabase.auth.getUser();
+  if (!data.user?.email) {
     throw new Error('You must be signed in to request a verification email.');
   }
-  await sendEmailVerification(currentUser);
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email: data.user.email,
+  });
+  if (error) throw error;
 }
 
 export async function reloadCurrentAuthUser(): Promise<AuthUserSummary | null> {
-  const auth = getFirebaseAuth();
-  const currentUser = auth.currentUser;
-  if (!currentUser) return null;
-  await reload(currentUser);
-  return mapFirebaseUser(auth.currentUser);
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.auth.getUser();
+  if (error) {
+    throw error;
+  }
+  return mapSupabaseUser(data.user);
 }
 
 /**
- * Changes the signed-in user's password after mandatory credential re-authentication.
+ * Changes the signed-in user's password after verifying current credentials.
  */
 export async function changeCurrentUserPassword(
   currentPassword: string,
   newPassword: string
 ): Promise<void> {
-  const auth = getFirebaseAuth();
-  const currentUser = auth.currentUser;
+  const supabase = getSupabaseClient();
+  const { data: userData } = await supabase.auth.getUser();
+  const currentUser = userData.user;
   if (!currentUser || !currentUser.email) {
     throw new Error('No active email/password session found. Please sign in again.');
   }
@@ -191,16 +197,36 @@ export async function changeCurrentUserPassword(
     throw new Error('Your new password must be different from your current password.');
   }
 
-  const credential = EmailAuthProvider.credential(currentUser.email, currentPassword);
-  await reauthenticateWithCredential(currentUser, credential);
-  await updatePassword(currentUser, newPassword);
+  const { error: reauthError } = await supabase.auth.signInWithPassword({
+    email: currentUser.email,
+    password: currentPassword,
+  });
+  if (reauthError) {
+    throw new Error('Current password is incorrect.');
+  }
+
+  const { error: updateError } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+  if (updateError) {
+    throw updateError;
+  }
 }
 
 export function subscribeToAuthChanges(
   onUserChange: (user: AuthUserSummary | null) => void
 ): () => void {
-  const auth = getFirebaseAuth();
-  return onAuthStateChanged(auth, (fbUser) => {
-    onUserChange(mapFirebaseUser(fbUser));
+  const supabase = getSupabaseClient();
+
+  void supabase.auth.getSession().then(({ data }) => {
+    onUserChange(mapSupabaseUser(data.session?.user ?? null));
   });
+
+  const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    onUserChange(mapSupabaseUser(session?.user ?? null));
+  });
+
+  return () => {
+    data.subscription.unsubscribe();
+  };
 }

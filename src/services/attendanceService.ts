@@ -1,4 +1,3 @@
-import { httpsCallable } from 'firebase/functions';
 import type {
   AttendanceCheckInInput,
   AttendanceCheckOutInput,
@@ -30,14 +29,12 @@ import {
   istDateAndTimeToUtcIso,
   resolveIstDateTime,
 } from '../../functions/src/attendance/types';
-import { AttendanceRecord, Employee } from '../data/vetanosSeed';
-import { getFirebaseFunctions } from '../lib/firebase';
+import { invokeSupabaseFunction } from '../lib/supabase';
 import {
   TrustedAuthPrincipal,
   roleHasPermission,
   validatePrincipalIntegrity,
 } from '../rbac';
-import { isInReportingSubtree } from '../state/hrmsDomain';
 
 export {
   ATTENDANCE_TIMEZONE,
@@ -168,124 +165,60 @@ export function generateClientIdempotencyKey(prefix: 'ci' | 'co', workDate: stri
 export async function callAttendanceCheckIn(
   payload: AttendanceCheckInInput
 ): Promise<AttendancePunchResult> {
-  const fn = httpsCallable<AttendanceCheckInInput, AttendancePunchResult>(
-    getFirebaseFunctions(),
-    'attendanceCheckIn'
+  return invokeSupabaseFunction<AttendanceCheckInInput, AttendancePunchResult>(
+    'attendanceCheckIn',
+    payload
   );
-  const res = await fn(payload);
-  return res.data;
 }
 
 export async function callAttendanceCheckOut(
   payload: AttendanceCheckOutInput
 ): Promise<AttendancePunchResult> {
-  const fn = httpsCallable<AttendanceCheckOutInput, AttendancePunchResult>(
-    getFirebaseFunctions(),
-    'attendanceCheckOut'
+  return invokeSupabaseFunction<AttendanceCheckOutInput, AttendancePunchResult>(
+    'attendanceCheckOut',
+    payload
   );
-  const res = await fn(payload);
-  return res.data;
 }
 
 export async function callListAttendanceRecords(
   payload: ListAttendanceInput
 ): Promise<ListAttendanceResult> {
-  const fn = httpsCallable<ListAttendanceInput, ListAttendanceResult>(
-    getFirebaseFunctions(),
-    'listAttendanceRecords'
+  return invokeSupabaseFunction<ListAttendanceInput, ListAttendanceResult>(
+    'listAttendanceRecords',
+    payload
   );
-  const res = await fn(payload);
-  return res.data;
 }
 
 export async function callRequestAttendanceCorrection(
   payload: RequestAttendanceCorrectionInput
 ): Promise<AttendanceCorrectionDoc> {
-  const fn = httpsCallable<RequestAttendanceCorrectionInput, AttendanceCorrectionDoc>(
-    getFirebaseFunctions(),
-    'requestAttendanceCorrection'
+  return invokeSupabaseFunction<RequestAttendanceCorrectionInput, AttendanceCorrectionDoc>(
+    'requestAttendanceCorrection',
+    payload
   );
-  const res = await fn(payload);
-  return res.data;
 }
 
 export async function callReviewAttendanceCorrection(
   payload: ReviewAttendanceCorrectionInput
 ): Promise<AttendanceCorrectionDoc> {
-  const fn = httpsCallable<ReviewAttendanceCorrectionInput, AttendanceCorrectionDoc>(
-    getFirebaseFunctions(),
-    'reviewAttendanceCorrection'
+  return invokeSupabaseFunction<ReviewAttendanceCorrectionInput, AttendanceCorrectionDoc>(
+    'reviewAttendanceCorrection',
+    payload
   );
-  const res = await fn(payload);
-  return res.data;
 }
 
 export async function callListAttendanceCorrections(
   payload: ListAttendanceCorrectionsInput
 ): Promise<ListAttendanceCorrectionsResult> {
-  const fn = httpsCallable<ListAttendanceCorrectionsInput, ListAttendanceCorrectionsResult>(
-    getFirebaseFunctions(),
-    'listAttendanceCorrections'
+  return invokeSupabaseFunction<ListAttendanceCorrectionsInput, ListAttendanceCorrectionsResult>(
+    'listAttendanceCorrections',
+    payload
   );
-  const res = await fn(payload);
-  return res.data;
 }
 
 export function formatMinutesAsHours(minutes: number): string {
   if (!Number.isFinite(minutes) || minutes <= 0) return '0.0h';
   return `${(minutes / 60).toFixed(1)}h`;
-}
-
-// ============================================================================
-// DEMO PREVIEW RBAC-SCOPED ATTENDANCE HELPERS (STRICTLY ISOLATED FROM LIVE)
-// ============================================================================
-
-export function resolveDemoAttendanceScope(
-  principal: TrustedAuthPrincipal | null | undefined
-): AttendanceScopeKind {
-  const integrity = validatePrincipalIntegrity(principal, 'demo_preview');
-  if (!integrity.allowed || !principal) return 'none';
-  if (roleHasPermission(principal.role, 'attendance.view_all')) return 'organization';
-  if (roleHasPermission(principal.role, 'attendance.view_team')) return 'team';
-  if (roleHasPermission(principal.role, 'attendance.view_own')) return 'self';
-  return 'none';
-}
-
-/**
- * Enforces strict tenant, team, and self scoping on Demo Preview attendance logs
- * using TASK 04.1 centralized RBAC (`attendance.view_all` / `view_team` / `view_own`).
- */
-export function scopeDemoAttendanceForPrincipal(
-  principal: TrustedAuthPrincipal | null | undefined,
-  allAttendance: readonly AttendanceRecord[],
-  allEmployees: readonly Employee[]
-): AttendanceRecord[] {
-  const scope = resolveDemoAttendanceScope(principal);
-  if (scope === 'none' || !principal) return [];
-
-  const tenantEmployees = allEmployees.filter((e) => e.tenantId === principal.tenantId);
-  const tenantAttendance = allAttendance.filter((a) => a.tenantId === principal.tenantId);
-
-  if (scope === 'organization') {
-    return tenantAttendance;
-  }
-
-  if (scope === 'team') {
-    const teamIds = new Set<string>();
-    if (principal.employeeId) {
-      teamIds.add(principal.employeeId);
-      for (const emp of tenantEmployees) {
-        if (isInReportingSubtree(tenantEmployees, principal.employeeId, emp.id)) {
-          teamIds.add(emp.id);
-        }
-      }
-    }
-    return tenantAttendance.filter((a) => teamIds.has(a.employeeId));
-  }
-
-  // `self` scope
-  if (!principal.employeeId) return [];
-  return tenantAttendance.filter((a) => a.employeeId === principal.employeeId);
 }
 
 export interface EmployeeMetaSummary {

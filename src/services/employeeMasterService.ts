@@ -1,5 +1,4 @@
-import { httpsCallable } from 'firebase/functions';
-import { getFirebaseFunctions } from '../lib/firebase';
+import { invokeSupabaseFunction } from '../lib/supabase';
 
 export const EMPLOYMENT_TYPES = ['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN'] as const;
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
@@ -159,28 +158,28 @@ export function filterAndSortEmployees(
 export async function callListEmployees(
   input: ListEmployeesRequest = {}
 ): Promise<ListEmployeesResponse> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<ListEmployeesRequest, ListEmployeesResponse>(functions, 'listEmployees');
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<ListEmployeesRequest, ListEmployeesResponse>(
+    'listEmployees',
+    input
+  );
 }
 
 export async function callCreateEmployee(
   input: CreateEmployeeRequest
 ): Promise<EmployeeDirectoryDto> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<CreateEmployeeRequest, EmployeeDirectoryDto>(functions, 'createEmployee');
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<CreateEmployeeRequest, EmployeeDirectoryDto>(
+    'createEmployee',
+    input
+  );
 }
 
 export async function callUpdateEmployee(
   input: UpdateEmployeeRequest
 ): Promise<EmployeeDirectoryDto> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<UpdateEmployeeRequest, EmployeeDirectoryDto>(functions, 'updateEmployee');
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<UpdateEmployeeRequest, EmployeeDirectoryDto>(
+    'updateEmployee',
+    input
+  );
 }
 
 export interface UpdateOwnPersonalProfileRequest {
@@ -194,11 +193,8 @@ export interface UpdateOwnPersonalProfileRequest {
 export async function callUpdateOwnPersonalProfile(
   input: UpdateOwnPersonalProfileRequest
 ): Promise<EmployeeDirectoryDto> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<UpdateOwnPersonalProfileRequest, EmployeeDirectoryDto>(
-    functions,
-    'updateOwnPersonalProfile'
+  return invokeSupabaseFunction<UpdateOwnPersonalProfileRequest, EmployeeDirectoryDto>(
+    'updateOwnPersonalProfile',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }

@@ -1,5 +1,4 @@
-import { httpsCallable } from 'firebase/functions';
-import { getFirebaseFunctions } from '../lib/firebase';
+import { invokeSupabaseFunction } from '../lib/supabase';
 import type { RoleCode } from '../rbac';
 
 export type AuditOutcome = 'SUCCESS' | 'DENIED' | 'FAILED';
@@ -61,21 +60,14 @@ export function formatAuditLogError(error: unknown): string {
 export async function callListAuditLogs(
   input: ListAuditLogsRequest = {}
 ): Promise<ListAuditLogsResponse> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<ListAuditLogsRequest, ListAuditLogsResponse>(
-    functions,
-    'listAuditLogs'
+  return invokeSupabaseFunction<ListAuditLogsRequest, ListAuditLogsResponse>(
+    'listAuditLogs',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export async function callGetAuditLogDetails(eventId: string): Promise<AuditLogDto> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<{ eventId: string }, AuditLogDto>(
-    functions,
-    'getAuditLogDetails'
-  );
-  const res = await fn({ eventId });
-  return res.data;
+  return invokeSupabaseFunction<{ eventId: string }, AuditLogDto>('getAuditLogDetails', {
+    eventId,
+  });
 }

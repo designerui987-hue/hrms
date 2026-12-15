@@ -33,7 +33,7 @@ import {
   validateLiveProfileEditRequest,
 } from '../../services/peopleDashboardService';
 import { getAssignableRoles } from '../../services/provisioningPolicy';
-import { isFirebaseStorageConfigured } from '../../lib/firebase';
+import { isSupabaseStorageConfigured } from '../../lib/supabase';
 import {
   EmployeeDirectoryDto,
   callListEmployees,
@@ -117,7 +117,7 @@ export function LivePeopleView({ userProfile, onNavigate }: LivePeopleViewProps)
   const [selfEmployee, setSelfEmployee] = useState<EmployeeDirectoryDto | null>(null);
   const [selfEmployeeLoading, setSelfEmployeeLoading] = useState(liveScope === 'self_only');
   const [selfPhotoUrl, setSelfPhotoUrl] = useState<string | null>(null);
-  const storageConfigured = isFirebaseStorageConfigured();
+  const storageConfigured = isSupabaseStorageConfigured();
 
   // Cloud Function status-sync state
   const [statusBusyUid, setStatusBusyUid] = useState<string | null>(null);

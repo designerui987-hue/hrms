@@ -1,4 +1,3 @@
-import { httpsCallable } from 'firebase/functions';
 import type { PayrollRunStage } from '../../functions/src/rbac';
 import type {
   CalculatePayrollRunInput,
@@ -27,7 +26,7 @@ import {
   isValidPeriodCode,
   roundCurrency,
 } from '../../functions/src/payroll/types';
-import { getFirebaseFunctions } from '../lib/firebase';
+import { invokeSupabaseFunction } from '../lib/supabase';
 
 export {
   PAYROLL_CURRENCY,
@@ -107,105 +106,70 @@ export function formatPayrollInr(amount: number): string {
 export async function callUpsertSalaryStructure(
   input: UpsertSalaryStructureInput
 ): Promise<SalaryStructureDoc> {
-  const fn = httpsCallable<UpsertSalaryStructureInput, SalaryStructureDoc>(
-    getFirebaseFunctions(),
-    'upsertSalaryStructure'
+  return invokeSupabaseFunction<UpsertSalaryStructureInput, SalaryStructureDoc>(
+    'upsertSalaryStructure',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export async function callListSalaryStructures(
   input: ListSalaryStructuresInput = {}
 ): Promise<ListSalaryStructuresResult> {
-  const fn = httpsCallable<ListSalaryStructuresInput, ListSalaryStructuresResult>(
-    getFirebaseFunctions(),
-    'listSalaryStructures'
+  return invokeSupabaseFunction<ListSalaryStructuresInput, ListSalaryStructuresResult>(
+    'listSalaryStructures',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export async function callPreparePayrollRun(
   input: PreparePayrollRunInput
 ): Promise<PayrollRunDoc> {
-  const fn = httpsCallable<PreparePayrollRunInput, PayrollRunDoc>(
-    getFirebaseFunctions(),
-    'preparePayrollRun'
-  );
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<PreparePayrollRunInput, PayrollRunDoc>('preparePayrollRun', input);
 }
 
 export async function callCalculatePayrollRun(
   input: CalculatePayrollRunInput
 ): Promise<CalculatePayrollRunResult> {
-  const fn = httpsCallable<CalculatePayrollRunInput, CalculatePayrollRunResult>(
-    getFirebaseFunctions(),
-    'calculatePayrollRun'
+  return invokeSupabaseFunction<CalculatePayrollRunInput, CalculatePayrollRunResult>(
+    'calculatePayrollRun',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export async function callSubmitPayrollForReview(
   input: SubmitPayrollForReviewInput
 ): Promise<PayrollRunDoc> {
-  const fn = httpsCallable<SubmitPayrollForReviewInput, PayrollRunDoc>(
-    getFirebaseFunctions(),
-    'submitPayrollForReview'
+  return invokeSupabaseFunction<SubmitPayrollForReviewInput, PayrollRunDoc>(
+    'submitPayrollForReview',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export async function callReviewPayrollRun(
   input: ReviewPayrollRunInput
 ): Promise<PayrollRunDoc> {
-  const fn = httpsCallable<ReviewPayrollRunInput, PayrollRunDoc>(
-    getFirebaseFunctions(),
-    'reviewPayrollRun'
-  );
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<ReviewPayrollRunInput, PayrollRunDoc>('reviewPayrollRun', input);
 }
 
 export async function callLockPayrollRun(input: LockPayrollRunInput): Promise<PayrollRunDoc> {
-  const fn = httpsCallable<LockPayrollRunInput, PayrollRunDoc>(
-    getFirebaseFunctions(),
-    'lockPayrollRun'
-  );
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<LockPayrollRunInput, PayrollRunDoc>('lockPayrollRun', input);
 }
 
 export async function callExportPayrollRun(input: ExportPayrollRunInput): Promise<PayrollRunDoc> {
-  const fn = httpsCallable<ExportPayrollRunInput, PayrollRunDoc>(
-    getFirebaseFunctions(),
-    'exportPayrollRun'
-  );
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<ExportPayrollRunInput, PayrollRunDoc>('exportPayrollRun', input);
 }
 
 export async function callListPayrollRuns(
   input: ListPayrollRunsInput = {}
 ): Promise<ListPayrollRunsResult> {
-  const fn = httpsCallable<ListPayrollRunsInput, ListPayrollRunsResult>(
-    getFirebaseFunctions(),
-    'listPayrollRuns'
+  return invokeSupabaseFunction<ListPayrollRunsInput, ListPayrollRunsResult>(
+    'listPayrollRuns',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export async function callListPayslips(
   input: ListPayslipsInput = {}
 ): Promise<ListPayslipsResult> {
-  const fn = httpsCallable<ListPayslipsInput, ListPayslipsResult>(
-    getFirebaseFunctions(),
-    'listPayslips'
-  );
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<ListPayslipsInput, ListPayslipsResult>('listPayslips', input);
 }

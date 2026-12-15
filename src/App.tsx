@@ -16,11 +16,6 @@ import { WorkspaceModule, useHrmsStore } from './state/useHrmsStore';
 const WorkspaceShell = lazy(() =>
   import('./components/WorkspaceShell').then((m) => ({ default: m.WorkspaceShell }))
 );
-const LiveWorkspacePlaceholder = lazy(() =>
-  import('./components/LiveWorkspacePlaceholder').then((m) => ({
-    default: m.LiveWorkspacePlaceholder,
-  }))
-);
 const LiveAttendanceView = lazy(() =>
   import('./components/live/LiveAttendanceView').then((m) => ({ default: m.LiveAttendanceView }))
 );
@@ -35,64 +30,6 @@ const LiveLeaveView = lazy(() =>
 );
 const LivePayrollView = lazy(() =>
   import('./components/live/LivePayrollView').then((m) => ({ default: m.LivePayrollView }))
-);
-const AttendanceModule = lazy(() =>
-  import('./components/modules/AttendanceModule').then((m) => ({ default: m.AttendanceModule }))
-);
-const DashboardModule = lazy(() =>
-  import('./components/modules/DashboardModule').then((m) => ({ default: m.DashboardModule }))
-);
-const LeaveModule = lazy(() =>
-  import('./components/modules/LeaveModule').then((m) => ({ default: m.LeaveModule }))
-);
-const PeopleModule = lazy(() =>
-  import('./components/modules/PeopleModule').then((m) => ({ default: m.PeopleModule }))
-);
-const PayrollModule = lazy(() =>
-  import('./components/modules/PayrollModule').then((m) => ({ default: m.PayrollModule }))
-);
-const OrganizationModule = lazy(() =>
-  import('./components/modules/OrganizationModule').then((m) => ({
-    default: m.OrganizationModule,
-  }))
-);
-const RecruitmentModule = lazy(() =>
-  import('./components/modules/RecruitmentModule').then((m) => ({
-    default: m.RecruitmentModule,
-  }))
-);
-const OnboardingModule = lazy(() =>
-  import('./components/modules/OnboardingModule').then((m) => ({
-    default: m.OnboardingModule,
-  }))
-);
-const PerformanceModule = lazy(() =>
-  import('./components/modules/PerformanceModule').then((m) => ({
-    default: m.PerformanceModule,
-  }))
-);
-const ExpensesModule = lazy(() =>
-  import('./components/modules/ExpensesModule').then((m) => ({
-    default: m.ExpensesModule,
-  }))
-);
-const AssetsModule = lazy(() =>
-  import('./components/modules/AssetsModule').then((m) => ({ default: m.AssetsModule }))
-);
-const DocumentsModule = lazy(() =>
-  import('./components/modules/DocumentsModule').then((m) => ({
-    default: m.DocumentsModule,
-  }))
-);
-const ReportsModule = lazy(() =>
-  import('./components/modules/ReportsModule').then((m) => ({
-    default: m.ReportsModule,
-  }))
-);
-const SettingsModule = lazy(() =>
-  import('./components/modules/SettingsModule').then((m) => ({
-    default: m.SettingsModule,
-  }))
 );
 
 function ModuleLoadingFallback() {
@@ -162,10 +99,9 @@ function VetanOSAppContent() {
     mode: auth.access.mode,
     authenticatedPersona: auth.authenticatedPersona,
   });
-  const rbac = useRbac(store.isDemoPreview ? store.persona : null);
+  const rbac = useRbac();
   const activeModuleAuthorized = isWorkspaceModuleAuthorized(
     store.activeModule,
-    store.isDemoPreview,
     rbac.canAccessModule,
     rbac.principal?.role ?? store.persona.role
   );
@@ -194,17 +130,6 @@ function VetanOSAppContent() {
     store.setView('login');
   };
 
-  const handleEnterDemoPreview = (personaId: string) => {
-    const resolvedId = auth.enterDemoPreview(personaId);
-    if (!resolvedId) return;
-    store.signInAs(resolvedId, store.activeModule || 'dashboard');
-  };
-
-  const handleExitDemo = () => {
-    auth.exitDemoPreview();
-    store.setView('login');
-  };
-
   const handleSignOut = async () => {
     await auth.logout();
     store.setView('login');
@@ -224,12 +149,11 @@ function VetanOSAppContent() {
       <LoginView
         onBackToLanding={() => store.setView('landing')}
         onEnterWorkspace={() => store.openWorkspaceModule('dashboard')}
-        onEnterDemoPreview={handleEnterDemoPreview}
       />
     );
   }
 
-  // Workspace view: strictly gated by Firebase Auth + ACTIVE Firestore profile (or explicit Demo Preview)
+  // Workspace view: strictly gated by Firebase Auth + ACTIVE Firestore profile
   if (auth.access.liveStatus === 'loading' && !auth.access.canEnterWorkspace) {
     return (
       <div className="min-h-screen bg-[#bdbdbd] p-[6px] flex items-center justify-center">
@@ -240,7 +164,7 @@ function VetanOSAppContent() {
               Restoring VetanOS session
             </div>
             <div className="text-[13px] text-[#7b7f8a] mt-0.5">
-              Verifying Firebase Authentication and Firestore user profile...
+              Verifying Supabase Authentication and user profile...
             </div>
           </div>
         </div>
@@ -248,25 +172,20 @@ function VetanOSAppContent() {
     );
   }
 
-  if (!auth.access.canEnterWorkspace) {
+  if (!auth.access.canEnterWorkspace || !auth.userProfile) {
     return (
       <LoginView
         onBackToLanding={() => store.setView('landing')}
         onEnterWorkspace={() => store.openWorkspaceModule('dashboard')}
-        onEnterDemoPreview={handleEnterDemoPreview}
       />
     );
   }
 
   return (
     <Suspense fallback={<ModuleLoadingFallback />}>
-      <WorkspaceShell
-        store={store}
-        onSignOut={() => void handleSignOut()}
-        onExitDemo={handleExitDemo}
-      >
+      <WorkspaceShell store={store} onSignOut={() => void handleSignOut()}>
         <Suspense fallback={<ModuleLoadingFallback />}>
-          {!activeModuleAuthorized ? null : auth.access.mode === 'live' && auth.userProfile ? (
+          {!activeModuleAuthorized ? null : (
             <>
               {store.activeModule === 'dashboard' && (
                 <LiveDashboardView
@@ -289,33 +208,6 @@ function VetanOSAppContent() {
               {store.activeModule === 'payroll' && (
                 <LivePayrollView userProfile={auth.userProfile} />
               )}
-              {store.activeModule !== 'dashboard' &&
-                store.activeModule !== 'people' &&
-                store.activeModule !== 'attendance' &&
-                store.activeModule !== 'leave' &&
-                store.activeModule !== 'payroll' && (
-                  <LiveWorkspacePlaceholder
-                    activeModule={store.activeModule}
-                    userProfile={auth.userProfile}
-                  />
-                )}
-            </>
-          ) : (
-            <>
-              {store.activeModule === 'dashboard' && <DashboardModule store={store} />}
-              {store.activeModule === 'people' && <PeopleModule store={store} />}
-              {store.activeModule === 'attendance' && <AttendanceModule store={store} />}
-              {store.activeModule === 'leave' && <LeaveModule store={store} />}
-              {store.activeModule === 'payroll' && <PayrollModule store={store} />}
-              {store.activeModule === 'organization' && <OrganizationModule store={store} />}
-              {store.activeModule === 'recruitment' && <RecruitmentModule store={store} />}
-              {store.activeModule === 'onboarding' && <OnboardingModule store={store} />}
-              {store.activeModule === 'performance' && <PerformanceModule store={store} />}
-              {store.activeModule === 'expenses' && <ExpensesModule store={store} />}
-              {store.activeModule === 'assets' && <AssetsModule store={store} />}
-              {store.activeModule === 'documents' && <DocumentsModule store={store} />}
-              {store.activeModule === 'reports' && <ReportsModule store={store} />}
-              {store.activeModule === 'settings' && <SettingsModule store={store} />}
             </>
           )}
         </Suspense>

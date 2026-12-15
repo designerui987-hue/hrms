@@ -1,6 +1,5 @@
-import { httpsCallable } from 'firebase/functions';
 import type { RoleCode } from '../data/vetanosSeed';
-import { getFirebaseFunctions } from '../lib/firebase';
+import { invokeSupabaseFunction } from '../lib/supabase';
 import type { UserAccountStatus } from './userProfileService';
 
 export interface ProvisionEmployeeRequest {
@@ -77,33 +76,20 @@ export function formatProvisioningError(
   );
 }
 
-/**
- * Calls the trusted `provisionEmployeeAccount` Firebase Cloud Function.
- * Admin SDK credentials never exist in the browser.
- */
 export async function provisionEmployeeViaCloudFunction(
   payload: ProvisionEmployeeRequest
 ): Promise<ProvisionEmployeeResponse> {
-  const callable = httpsCallable<ProvisionEmployeeRequest, ProvisionEmployeeResponse>(
-    getFirebaseFunctions(),
-    'provisionEmployeeAccount'
+  return invokeSupabaseFunction<ProvisionEmployeeRequest, ProvisionEmployeeResponse>(
+    'provisionEmployeeAccount',
+    payload
   );
-  const response = await callable(payload);
-  return response.data;
 }
 
-/**
- * Calls the trusted `updateEmployeeAccountStatus` Firebase Cloud Function
- * to synchronize Firebase Authentication (`disabled`) and Firestore `/users/{uid}` (`status`).
- * Admin SDK credentials never exist in the browser.
- */
 export async function updateEmployeeAccountStatusViaCloudFunction(
   payload: UpdateEmployeeAccountStatusRequest
 ): Promise<UpdateEmployeeAccountStatusResponse> {
-  const callable = httpsCallable<
+  return invokeSupabaseFunction<
     UpdateEmployeeAccountStatusRequest,
     UpdateEmployeeAccountStatusResponse
-  >(getFirebaseFunctions(), 'updateEmployeeAccountStatus');
-  const response = await callable(payload);
-  return response.data;
+  >('updateEmployeeAccountStatus', payload);
 }

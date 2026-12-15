@@ -1,10 +1,4 @@
-import {
-  deleteObject,
-  getDownloadURL,
-  ref,
-  uploadBytesResumable,
-} from 'firebase/storage';
-import { getFirebaseStorage, isFirebaseStorageConfigured } from '../lib/firebase';
+import { getSupabaseClient, isSupabaseStorageConfigured } from '../lib/supabase';
 import type { SessionMode } from '../rbac';
 
 export const ALLOWED_STORAGE_PHOTO_MIME_TYPES = new Set([
@@ -85,11 +79,11 @@ export async function uploadEmployeeProfilePhoto(params: {
   const { sessionMode, tenantId, employeeId, file, onProgress } = params;
 
   if (sessionMode !== 'live') {
-    throw new Error('Demo Preview mode cannot upload files to Live Firebase Storage.');
+    throw new Error('Only live authenticated sessions can upload files to Supabase Storage.');
   }
-  if (!isFirebaseStorageConfigured()) {
+  if (!isSupabaseStorageConfigured()) {
     throw new Error(
-      'Firebase Storage is not configured for this environment. Contact your administrator to enable Storage.'
+      'Supabase Storage is not configured for this environment. Contact your administrator.'
     );
   }
   if (!ALLOWED_STORAGE_PHOTO_MIME_TYPES.has(file.type)) {
@@ -100,35 +94,28 @@ export async function uploadEmployeeProfilePhoto(params: {
   }
 
   const storagePath = buildEmployeeProfilePhotoPath(tenantId, employeeId, file.type);
-  const storageRef = ref(getFirebaseStorage(), storagePath);
-
-  await new Promise<void>((resolve, reject) => {
-    const task = uploadBytesResumable(storageRef, file, {
-      contentType: file.type,
-      cacheControl: 'private, max-age=3600',
-    });
-    task.on(
-      'state_changed',
-      (snapshot) => {
-        if (snapshot.totalBytes > 0 && onProgress) {
-          onProgress(Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
-        }
-      },
-      (error) => reject(error),
-      () => resolve()
-    );
+  const storage = getSupabaseClient().storage.from('profile-photos');
+  const { error } = await storage.upload(storagePath, file, {
+    contentType: file.type,
+    cacheControl: '3600',
+    upsert: true,
   });
+  if (error) {
+    throw new Error(error.message || 'Unable to upload profile photograph.');
+  }
+  onProgress?.(100);
 
-  const downloadUrl = await getDownloadURL(storageRef);
-  return { storagePath, downloadUrl };
+  const { data } = storage.getPublicUrl(storagePath);
+  return { storagePath, downloadUrl: data.publicUrl };
 }
 
 export async function resolveEmployeeProfilePhotoUrl(
   storagePath: string | null | undefined
 ): Promise<string | null> {
-  if (!storagePath || !isFirebaseStorageConfigured()) return null;
+  if (!storagePath || !isSupabaseStorageConfigured()) return null;
   try {
-    return await getDownloadURL(ref(getFirebaseStorage(), storagePath));
+    const { data } = getSupabaseClient().storage.from('profile-photos').getPublicUrl(storagePath);
+    return data.publicUrl;
   } catch {
     return null;
   }
@@ -142,11 +129,14 @@ export async function deleteEmployeeProfilePhoto(params: {
 }): Promise<void> {
   const { sessionMode, storagePath, tenantId, employeeId } = params;
   if (sessionMode !== 'live') {
-    throw new Error('Demo Preview mode cannot delete files from Live Firebase Storage.');
+    throw new Error('Only live authenticated sessions can delete files from Supabase Storage.');
   }
-  if (!isFirebaseStorageConfigured()) return;
+  if (!isSupabaseStorageConfigured()) return;
   if (!isAuthorizedEmployeePhotoPath(storagePath, tenantId, employeeId)) {
     throw new Error('Unauthorized Storage path for profile photo deletion.');
   }
-  await deleteObject(ref(getFirebaseStorage(), storagePath));
+  const { error } = await getSupabaseClient().storage.from('profile-photos').remove([storagePath]);
+  if (error) {
+    throw new Error(error.message || 'Unable to delete profile photograph.');
+  }
 }

@@ -1,22 +1,5 @@
-import {
-  DocumentSnapshot,
-  Firestore,
-  QueryConstraint,
-  collection,
-  doc,
-  documentId,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  startAfter,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
-import { LEGAL_ENTITIES, Persona, RoleCode, TenantId } from '../data/vetanosSeed';
-import { OperationType, getFirebaseDb, handleFirestoreError } from '../lib/firebase';
+import { Persona, RoleCode, TenantId } from '../data/vetanosSeed';
+import { getSupabaseClient } from '../lib/supabase';
 import { SUPPORTED_ROLES, canCallerAssignRole } from '../rbac';
 
 export { SUPPORTED_ROLES };
@@ -252,27 +235,47 @@ export function validateAndResolveUserProfile(
   };
 }
 
+function mapSupabaseUserRow(row: Record<string, unknown>): Record<string, unknown> {
+  const createdRaw = typeof row.created_at === 'string' ? row.created_at : null;
+  const updatedRaw = typeof row.updated_at === 'string' ? row.updated_at : null;
+  return {
+    uid: row.uid,
+    email: row.email,
+    displayName: row.display_name,
+    tenantId: row.tenant_id,
+    employeeId: row.employee_id,
+    role: row.role,
+    status: row.status,
+    createdAt: createdRaw ? { toDate: () => new Date(createdRaw) } : null,
+    updatedAt: updatedRaw ? { toDate: () => new Date(updatedRaw) } : null,
+  };
+}
+
 /**
- * Fetches and validates the signed-in user's provisioned profile from /users/{uid}.
+ * Fetches and validates the signed-in user's provisioned profile from Supabase `public.users`.
  */
 export async function fetchUserProfile(
   uid: string,
   expectedEmail?: string | null
 ): Promise<ProfileResolutionResult> {
-  const path = `users/${uid}`;
-  try {
-    const snap = await getDoc(doc(getFirebaseDb(), 'users', uid));
-    if (!snap.exists()) {
-      return validateAndResolveUserProfile(uid, null, expectedEmail);
-    }
-    return validateAndResolveUserProfile(
-      uid,
-      snap.data() as Record<string, unknown>,
-      expectedEmail
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('users')
+    .select('uid, email, display_name, tenant_id, employee_id, role, status, created_at, updated_at')
+    .eq('uid', uid)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message || 'Unable to load user profile from Supabase.');
   }
+  if (!data) {
+    return validateAndResolveUserProfile(uid, null, expectedEmail);
+  }
+  return validateAndResolveUserProfile(
+    uid,
+    mapSupabaseUserRow(data as Record<string, unknown>),
+    expectedEmail
+  );
 }
 
 export type FirestoreCursorDisplayNameValue = string | number | boolean | null;
@@ -380,7 +383,7 @@ function isValidDocumentSnapshotCursor(
 
 export function validateUserProfilePageCursor(
   cursor: unknown,
-  expectedDb?: Firestore
+  _expectedDb?: unknown
 ): UserProfilePageCursor {
   if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor)) {
     throw new Error('Invalid user profile pagination cursor.');
@@ -392,9 +395,6 @@ export function validateUserProfilePageCursor(
   }
 
   if (candidate.snapshot !== undefined) {
-    if (!isValidDocumentSnapshotCursor(candidate.snapshot, uid, expectedDb)) {
-      throw new Error('Invalid user profile pagination cursor snapshot.');
-    }
     if (
       candidate.displayName !== undefined &&
       !isValidCursorDisplayNameValue(candidate.displayName)
@@ -493,49 +493,46 @@ export async function listTenantUserProfiles(
     throw new Error('A valid tenantId is required to list tenant user profiles.');
   }
 
-  const db = getFirebaseDb();
   const validatedCursor =
     options?.cursor !== undefined && options?.cursor !== null
-      ? validateUserProfilePageCursor(options.cursor, db)
+      ? validateUserProfilePageCursor(options.cursor)
       : null;
 
   const pageSize = normalizeUserProfilePageSize(options?.pageSize);
-  const path = 'users';
-  try {
-    const constraints: QueryConstraint[] = [
-      where('tenantId', '==', cleanTenantId),
-      orderBy('displayName', 'asc'),
-      orderBy(documentId(), 'asc'),
-    ];
-    if (validatedCursor) {
-      if (validatedCursor.snapshot !== undefined) {
-        constraints.push(startAfter(validatedCursor.snapshot));
-      } else {
-        constraints.push(startAfter(validatedCursor.displayName, validatedCursor.uid));
-      }
-    }
-    constraints.push(limit(pageSize + 1));
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase
+    .from('users')
+    .select('uid, email, display_name, tenant_id, employee_id, role, status, created_at, updated_at')
+    .eq('tenant_id', cleanTenantId)
+    .order('display_name', { ascending: true })
+    .order('uid', { ascending: true });
 
-    const q = query(collection(db, 'users'), ...constraints);
-    const snap = await getDocs(q);
-    return buildTenantUserProfilePage(
-      snap.docs.map((d) => ({
-        id: d.id,
-        data: d.data() as Record<string, unknown>,
-        snapshot: d,
-      })),
-      cleanTenantId,
-      pageSize
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  if (error) {
+    throw new Error(error.message || 'Unable to list tenant user profiles from Supabase.');
   }
+
+  const rows = (data ?? []) as Record<string, unknown>[];
+  const filtered = validatedCursor
+    ? rows.filter((r) => {
+        const name = String(r.display_name ?? '');
+        const id = String(r.uid ?? '');
+        const cName = String(validatedCursor.displayName ?? '');
+        return name > cName || (name === cName && id > validatedCursor.uid);
+      })
+    : rows;
+
+  return buildTenantUserProfilePage(
+    filtered.slice(0, pageSize + 1).map((r) => ({
+      id: String(r.uid),
+      data: mapSupabaseUserRow(r),
+    })),
+    cleanTenantId,
+    pageSize
+  );
 }
 
 /**
- * Updates ONLY the signed-in active user's own `displayName` and `updatedAt` timestamp.
- * Strictly mirrors `firestore.rules` `/users/{uid}` self-update allowlist
- * (never touches `role`, `tenantId`, `employeeId`, `status`, `email`, `uid`, or `createdAt`).
+ * Updates ONLY the signed-in active user's own `display_name` and `updated_at`.
  */
 export async function updateOwnDisplayName(uid: string, displayName: string): Promise<void> {
   const cleanName = displayName.trim();
@@ -545,14 +542,17 @@ export async function updateOwnDisplayName(uid: string, displayName: string): Pr
   if (!cleanName || cleanName.length > 120) {
     throw new Error('Display name must be between 1 and 120 characters.');
   }
-  const path = `users/${uid}`;
-  try {
-    await updateDoc(doc(getFirebaseDb(), 'users', uid), {
-      displayName: cleanName,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from('users')
+    .update({
+      display_name: cleanName,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('uid', uid);
+
+  if (error) {
+    throw new Error(error.message || 'Unable to update display name.');
   }
 }
 
@@ -562,15 +562,6 @@ export interface TenantUserProfileUpdatePatch {
   role: RoleCode;
 }
 
-/**
- * Updates permitted profile fields (`displayName`, `employeeId`, `role`, `updatedAt`)
- * for another same-tenant user within the caller's authorized role hierarchy.
- *
- * Strictly enforces `firestore.rules` boundaries:
- * - Cannot target self (self cannot change own role or employeeId).
- * - Cannot cross tenant boundaries or modify `tenantId`, `email`, `uid`, `createdAt`, or `status`.
- * - Account access `status` changes must exclusively use `updateEmployeeAccountStatus` Cloud Function.
- */
 export async function updateTenantUserProfile(
   caller: UserProfile,
   target: UserProfile,
@@ -604,16 +595,19 @@ export async function updateTenantUserProfile(
     throw new Error('Selected role is not supported.');
   }
 
-  const path = `users/${target.uid}`;
-  try {
-    await updateDoc(doc(getFirebaseDb(), 'users', target.uid), {
-      displayName: cleanName,
-      employeeId: cleanEmployeeId,
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from('users')
+    .update({
+      display_name: cleanName,
+      employee_id: cleanEmployeeId,
       role: patch.role,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+      updated_at: new Date().toISOString(),
+    })
+    .eq('uid', target.uid);
+
+  if (error) {
+    throw new Error(error.message || 'Unable to update employee profile.');
   }
 }
 
@@ -627,9 +621,7 @@ const KNOWN_TENANT_NAMES: Record<string, string> = {
  * Tenant ID, role, and employeeId are always derived strictly from the provisioned profile.
  */
 export function buildAuthenticatedPersona(profile: UserProfile): Persona {
-  const matchedEntity = LEGAL_ENTITIES.find((e) => e.tenantId === profile.tenantId);
-  const tenantName =
-    KNOWN_TENANT_NAMES[profile.tenantId] ?? matchedEntity?.name ?? profile.tenantId;
+  const tenantName = KNOWN_TENANT_NAMES[profile.tenantId] ?? profile.tenantId;
 
   return {
     id: `auth-${profile.uid}`,

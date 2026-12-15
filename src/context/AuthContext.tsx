@@ -1,6 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { PERSONAS, Persona } from '../data/vetanosSeed';
-import { testFirestoreConnection } from '../lib/firebase';
+import { Persona } from '../data/vetanosSeed';
 import {
   AuthUserSummary,
   PasswordResetResult,
@@ -25,7 +24,7 @@ import {
   formatInvitationError,
 } from '../services/invitationService';
 
-export type SessionMode = 'live' | 'demo_preview';
+export type SessionMode = 'live';
 
 export type LiveAuthStatus =
   | 'loading'
@@ -218,40 +217,25 @@ export async function runSessionRevalidation(params: {
 /**
  * Pure access-gate resolver used by both AuthContext and automated regression tests.
  * Guarantees:
- * - Demo Preview is blocked until Firebase auth restoration finishes (`authReady === true`)
- *   and confirms there is NO signed-in Firebase user (`firebaseUser === null`).
- * - Normal mode requires Firebase Auth, verified email (`emailVerified === true`),
+ * - Requires Firebase Auth, verified email (`emailVerified === true`),
  *   AND a validated ACTIVE Firestore profile whose UID matches `firebaseUser.uid`
  *   and whose normalized email matches `firebaseUser.email`.
  * - Fails closed whenever `authError` is present or `profileResult` is missing/non-ACTIVE.
  */
 export function resolveWorkspaceAccess(params: {
-  demoPreviewEnabled: boolean;
   authReady: boolean;
   firebaseUser: AuthUserSummary | null;
   profileResult: ProfileResolutionResult | null;
   authError: string | null;
 }): AccessDecision {
-  const { demoPreviewEnabled, authReady, firebaseUser, profileResult, authError } = params;
+  const { authReady, firebaseUser, profileResult, authError } = params;
 
-  // CRITICAL: Never enter Demo Preview or workspace before Firebase Auth restoration completes.
+  // Never enter workspace before Firebase Auth restoration completes.
   if (!authReady) {
     return {
       canEnterWorkspace: false,
       mode: 'live',
       liveStatus: 'loading',
-      denialTitle: null,
-      denialMessage: null,
-    };
-  }
-
-  // Demo Preview mode is strictly isolated from Firebase Auth and Firestore,
-  // and is ONLY permitted once authReady === true confirms no signed-in Firebase user.
-  if (demoPreviewEnabled && !firebaseUser) {
-    return {
-      canEnterWorkspace: true,
-      mode: 'demo_preview',
-      liveStatus: 'unauthenticated',
       denialTitle: null,
       denialMessage: null,
     };
@@ -362,7 +346,6 @@ export interface AuthContextValue {
   authenticatedPersona: Persona | null;
   profileResult: ProfileResolutionResult | null;
   authError: string | null;
-  demoPreviewEnabled: boolean;
   access: AccessDecision;
   loginWithEmailPassword: (email: string, password: string) => Promise<boolean>;
   sendPasswordReset: (email: string) => Promise<PasswordResetResult>;
@@ -372,8 +355,6 @@ export interface AuthContextValue {
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   revalidateSession: () => Promise<boolean>;
-  enterDemoPreview: (personaId?: string) => string | null;
-  exitDemoPreview: () => void;
   clearAuthError: () => void;
 }
 
@@ -385,15 +366,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<AuthUserSummary | null>(null);
   const [profileResult, setProfileResult] = useState<ProfileResolutionResult | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [demoPreviewEnabled, setDemoPreviewEnabled] = useState(false);
 
   const coordinatorRef = useRef<ProfileRequestCoordinator>(new ProfileRequestCoordinator());
   const lastPassiveRevalidationRef = useRef<number>(0);
-
-  // Startup Firestore connectivity check (once per browser session)
-  useEffect(() => {
-    void testFirestoreConnection();
-  }, []);
 
   const loadProfileForUser = useCallback(async (user: AuthUserSummary): Promise<boolean> => {
     const token = coordinatorRef.current.beginRequest(user.uid);
@@ -455,7 +430,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (outcome.requiresSignOut) {
         coordinatorRef.current.setActiveUser(null);
-        setDemoPreviewEnabled(false);
         setProfileResult(null);
         setFirebaseUser(null);
         setAuthError(outcome.authError);
@@ -492,8 +466,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Real Firebase authentication always exits Demo Preview so local demo state never overrides identity
-      setDemoPreviewEnabled(false);
       lastPassiveRevalidationRef.current = Date.now();
 
       // Always revalidate restored sessions against Firebase Auth + Firestore (fails closed if disabled/inactive)
@@ -508,7 +480,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Passive session revalidation when returning to an open tab (throttled for Firestore quota efficiency)
   useEffect(() => {
-    if (!authReady || !firebaseUser || demoPreviewEnabled) {
+    if (!authReady || !firebaseUser) {
       return;
     }
 
@@ -528,7 +500,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener('visibilitychange', triggerPassiveRevalidation);
       window.removeEventListener('focus', triggerPassiveRevalidation);
     };
-  }, [authReady, demoPreviewEnabled, firebaseUser, revalidateForUser]);
+  }, [authReady, firebaseUser, revalidateForUser]);
 
   const loginWithEmailPassword = useCallback(
     async (email: string, password: string): Promise<boolean> => {
@@ -536,7 +508,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthError(null);
       try {
         const user = await signInWithEmail(email, password);
-        setDemoPreviewEnabled(false);
         setFirebaseUser(user);
         setAuthReady(true);
         lastPassiveRevalidationRef.current = Date.now();
@@ -583,7 +554,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     coordinatorRef.current.setActiveUser(null);
     setAuthError(null);
-    setDemoPreviewEnabled(false);
     setProfileResult(null);
     if (firebaseUser) {
       await signOutUser();
@@ -602,24 +572,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await revalidateSession();
   }, [firebaseUser, revalidateSession]);
 
-  const enterDemoPreview = useCallback(
-    (personaId?: string): string | null => {
-      // Strictly block Demo Preview until Firebase Auth restoration completes and confirms no user
-      if (!authReady || firebaseUser) {
-        return null;
-      }
-      setAuthError(null);
-      setDemoPreviewEnabled(true);
-      const valid = PERSONAS.find((p) => p.id === personaId) ?? PERSONAS[0];
-      return valid.id;
-    },
-    [authReady, firebaseUser]
-  );
-
-  const exitDemoPreview = useCallback(() => {
-    setDemoPreviewEnabled(false);
-  }, []);
-
   const clearAuthError = useCallback(() => {
     setAuthError(null);
   }, []);
@@ -627,13 +579,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const access = useMemo(
     () =>
       resolveWorkspaceAccess({
-        demoPreviewEnabled,
         authReady,
         firebaseUser,
         profileResult,
         authError,
       }),
-    [authError, authReady, demoPreviewEnabled, firebaseUser, profileResult]
+    [authError, authReady, firebaseUser, profileResult]
   );
 
   const userProfile =
@@ -655,7 +606,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authenticatedPersona,
       profileResult,
       authError,
-      demoPreviewEnabled: access.mode === 'demo_preview',
       access,
       loginWithEmailPassword,
       sendPasswordReset,
@@ -665,8 +615,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       logout,
       refreshProfile,
       revalidateSession,
-      enterDemoPreview,
-      exitDemoPreview,
       clearAuthError,
     }),
     [
@@ -676,8 +624,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authenticatedPersona,
       changePassword,
       clearAuthError,
-      enterDemoPreview,
-      exitDemoPreview,
       firebaseUser,
       loginWithEmailPassword,
       logout,

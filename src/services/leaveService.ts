@@ -1,4 +1,3 @@
-import { httpsCallable } from 'firebase/functions';
 import type {
   ApplyLeaveInput,
   ApplyLeaveResult,
@@ -36,7 +35,7 @@ import {
   isValidLeaveDate,
   resolveIstBusinessDate,
 } from '../../functions/src/leave/types';
-import { getFirebaseFunctions } from '../lib/firebase';
+import { invokeSupabaseFunction } from '../lib/supabase';
 
 export {
   LEAVE_TIMEZONE,
@@ -117,85 +116,60 @@ export function classifyLeaveCallableError(
 export async function callGetLeaveDashboard(
   input: GetLeaveDashboardInput = {}
 ): Promise<GetLeaveDashboardResult> {
-  const fn = httpsCallable<GetLeaveDashboardInput, GetLeaveDashboardResult>(
-    getFirebaseFunctions(),
-    'getLeaveDashboard'
+  return invokeSupabaseFunction<GetLeaveDashboardInput, GetLeaveDashboardResult>(
+    'getLeaveDashboard',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export async function callApplyLeave(input: ApplyLeaveInput): Promise<ApplyLeaveResult> {
-  const fn = httpsCallable<ApplyLeaveInput, ApplyLeaveResult>(
-    getFirebaseFunctions(),
-    'applyLeave'
-  );
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<ApplyLeaveInput, ApplyLeaveResult>('applyLeave', input);
 }
 
 export async function callCancelLeave(input: CancelLeaveInput): Promise<CancelLeaveResult> {
-  const fn = httpsCallable<CancelLeaveInput, CancelLeaveResult>(
-    getFirebaseFunctions(),
-    'cancelLeave'
-  );
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<CancelLeaveInput, CancelLeaveResult>('cancelLeave', input);
 }
 
 export async function callReviewLeaveRequest(
   input: ReviewLeaveInput
 ): Promise<ReviewLeaveResult> {
-  const fn = httpsCallable<ReviewLeaveInput, ReviewLeaveResult>(
-    getFirebaseFunctions(),
-    'reviewLeaveRequest'
-  );
-  const res = await fn(input);
-  return res.data;
+  return invokeSupabaseFunction<ReviewLeaveInput, ReviewLeaveResult>('reviewLeaveRequest', input);
 }
 
 export async function callListLeaveRequests(
   input: ListLeaveRequestsInput = {}
 ): Promise<ListLeaveRequestsResult> {
-  const fn = httpsCallable<ListLeaveRequestsInput, ListLeaveRequestsResult>(
-    getFirebaseFunctions(),
-    'listLeaveRequests'
+  return invokeSupabaseFunction<ListLeaveRequestsInput, ListLeaveRequestsResult>(
+    'listLeaveRequests',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export async function callUpsertLeaveEntitlement(
   input: UpsertLeaveEntitlementInput
 ): Promise<UpsertLeaveEntitlementResult> {
-  const fn = httpsCallable<UpsertLeaveEntitlementInput, UpsertLeaveEntitlementResult>(
-    getFirebaseFunctions(),
-    'upsertLeaveEntitlement'
+  return invokeSupabaseFunction<UpsertLeaveEntitlementInput, UpsertLeaveEntitlementResult>(
+    'upsertLeaveEntitlement',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export async function callUpsertTenantHoliday(
   input: UpsertTenantHolidayInput
 ): Promise<TenantHolidayDoc> {
-  const fn = httpsCallable<UpsertTenantHolidayInput, TenantHolidayDoc>(
-    getFirebaseFunctions(),
-    'upsertTenantHoliday'
+  return invokeSupabaseFunction<UpsertTenantHolidayInput, TenantHolidayDoc>(
+    'upsertTenantHoliday',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export async function callDeleteTenantHoliday(
   input: DeleteTenantHolidayInput
 ): Promise<{ deleted: true; date: string }> {
-  const fn = httpsCallable<DeleteTenantHolidayInput, { deleted: true; date: string }>(
-    getFirebaseFunctions(),
-    'deleteTenantHoliday'
+  return invokeSupabaseFunction<DeleteTenantHolidayInput, { deleted: true; date: string }>(
+    'deleteTenantHoliday',
+    input
   );
-  const res = await fn(input);
-  return res.data;
 }
 
 export function generateLeaveIdempotencyKey(): string {

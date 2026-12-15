@@ -3,12 +3,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Building2,
   Check,
   Copy,
   Eye,
   EyeOff,
-  FlaskConical,
   KeyRound,
   Loader2,
   LogOut,
@@ -18,19 +16,17 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { HALDEN_ASSETS, PERSONAS } from '../data/vetanosSeed';
+import { HALDEN_ASSETS } from '../data/vetanosSeed';
 import { currentFiscalYearLabelIst, currentMonthLabelIst } from '../utils/istDate';
 
 interface LoginViewProps {
   onBackToLanding: () => void;
   onEnterWorkspace: () => void;
-  onEnterDemoPreview: (personaId: string) => void;
 }
 
 export function LoginView({
   onBackToLanding,
   onEnterWorkspace,
-  onEnterDemoPreview,
 }: LoginViewProps) {
   const {
     authReady,
@@ -140,8 +136,6 @@ export function LoginView({
     }
   };
 
-  const canShowDemoPreview = authReady && !firebaseUser;
-
   return (
     <div className="min-h-screen bg-[#bdbdbd] p-[6px] flex flex-col">
       <div className="max-w-[1480px] w-full mx-auto bg-white flex-1 flex flex-col">
@@ -237,7 +231,7 @@ export function LoginView({
                   </div>
                   <div className="p-3.5">
                     <div className="text-[11.5px] text-[#7b7f8a]">Profile Store</div>
-                    <div className="text-[15px] font-medium text-[#14161c]">Firestore</div>
+                    <div className="text-[15px] font-medium text-[#14161c]">Supabase</div>
                   </div>
                   <div className="p-3.5">
                     <div className="text-[11.5px] text-[#7b7f8a]">Provisioning</div>
@@ -280,7 +274,7 @@ export function LoginView({
                         Verifying VetanOS session &amp; profile
                       </div>
                       <p className="text-[13.5px] text-[#7b7f8a] m-0 mt-0.5">
-                        Checking Firebase Authentication session and retrieving your provisioned
+                        Checking Supabase Authentication session and retrieving your provisioned
                         HRMS profile...
                       </p>
                     </div>
@@ -413,7 +407,7 @@ export function LoginView({
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#e6e7ea]">
-                      <span className="text-[#7b7f8a]">Firebase UID (for HR administrator)</span>
+                      <span className="text-[#7b7f8a]">User UID (for HR administrator)</span>
                       <div className="flex items-center gap-2 min-w-0">
                         <code className="text-[12px] text-[#14161c] bg-[#f7f8fa] px-2 py-0.5 border border-[#e6e7ea] truncate max-w-[220px]">
                           {firebaseUser.uid}
@@ -624,7 +618,7 @@ export function LoginView({
                           </h2>
                           <p className="text-[13.5px] text-[#7b7f8a] m-0 mt-1">
                             Enter your company email address. If an active VetanOS account exists,
-                            Firebase will email you a password reset link.
+                            Supabase will email you a password reset link.
                           </p>
                         </div>
                       </div>
@@ -694,57 +688,6 @@ export function LoginView({
                 </div>
               )}
             </div>
-
-            {/* SEPARATED SECONDARY SECTION: EXPLICIT DEMO PREVIEW MODE */}
-            {/* Strictly unavailable until Firebase auth restoration completes and confirms no signed-in user */}
-            {canShowDemoPreview && (
-              <div className="pt-6 border-t border-[#e6e7ea]">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <div className="inline-flex items-center gap-2">
-                    <FlaskConical className="w-4 h-4 text-[#7b7f8a]" />
-                    <h2 className="text-[15.5px] font-medium text-[#14161c] m-0">
-                      Demo Preview Mode (Offline Local Sandbox)
-                    </h2>
-                  </div>
-                  <span className="text-[11px] uppercase tracking-[0.1em] px-2 py-0.5 border border-[#e6e7ea] bg-[#fafbfc] text-[#7b7f8a]">
-                    Sample Data Only · No Firestore Access
-                  </span>
-                </div>
-                <p className="text-[13px] text-[#7b7f8a] mb-4 leading-relaxed">
-                  Explore VetanOS workflows using seeded local sample records in browser{' '}
-                  <code className="text-[12px] text-[#14161c]">localStorage</code>. Demo Preview is
-                  completely isolated from Firebase Authentication and never represents a real
-                  employee account.
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-l border-[#e6e7ea]">
-                  {PERSONAS.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => onEnterDemoPreview(p.id)}
-                      className="group p-3.5 border-r border-b border-[#e6e7ea] text-left bg-[#fafbfc] hover:bg-[#f2f7fe] transition-colors cursor-pointer flex flex-col justify-between gap-1.5"
-                    >
-                      <div className="flex items-start justify-between gap-2 w-full">
-                        <div className="min-w-0">
-                          <div className="text-[13.5px] font-medium text-[#14161c] group-hover:text-[#2b8bf2] transition-colors truncate">
-                            {p.roleLabel}
-                          </div>
-                          <div className="text-[12px] text-[#7b7f8a] truncate">
-                            {p.name} · Sample Persona
-                          </div>
-                        </div>
-                        <ArrowRight className="w-3.5 h-3.5 text-[#7b7f8a] group-hover:text-[#2b8bf2] group-hover:translate-x-0.5 transition-all shrink-0 mt-0.5" />
-                      </div>
-                      <div className="text-[11.5px] text-[#7b7f8a] inline-flex items-center gap-1.5">
-                        <Building2 className="w-3 h-3 text-[#2b8bf2] shrink-0" />
-                        <span className="truncate">{p.tenantName}</span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </div>

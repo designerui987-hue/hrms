@@ -1,6 +1,5 @@
-import { httpsCallable } from 'firebase/functions';
 import type { RoleCode } from '../data/vetanosSeed';
-import { getFirebaseFunctions } from '../lib/firebase';
+import { invokeSupabaseFunction } from '../lib/supabase';
 
 export type InvitationStatus =
   | 'INVITED'
@@ -90,57 +89,39 @@ export function formatInvitationError(error: unknown, operation = 'invitation'):
 export async function callInviteEmployee(
   input: InviteEmployeeRequest
 ): Promise<InvitationDto> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<InviteEmployeeRequest, InvitationDto>(
-    functions,
-    'inviteEmployee'
-  );
-  const result = await fn(input);
-  return result.data;
+  return invokeSupabaseFunction<InviteEmployeeRequest, InvitationDto>('inviteEmployee', input);
 }
 
 export async function callResendInvitation(
   input: ResendInvitationRequest
 ): Promise<InvitationDto> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<ResendInvitationRequest, InvitationDto>(
-    functions,
-    'resendEmployeeInvitation'
+  return invokeSupabaseFunction<ResendInvitationRequest, InvitationDto>(
+    'resendEmployeeInvitation',
+    input
   );
-  const result = await fn(input);
-  return result.data;
 }
 
 export async function callRevokeInvitation(
   input: RevokeInvitationRequest
 ): Promise<InvitationDto> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<RevokeInvitationRequest, InvitationDto>(
-    functions,
-    'revokeEmployeeInvitation'
+  return invokeSupabaseFunction<RevokeInvitationRequest, InvitationDto>(
+    'revokeEmployeeInvitation',
+    input
   );
-  const result = await fn(input);
-  return result.data;
 }
 
 export async function callListInvitations(
   input: ListInvitationsRequest = {}
 ): Promise<ListInvitationsResponse> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<ListInvitationsRequest, ListInvitationsResponse>(
-    functions,
-    'listEmployeeInvitations'
+  return invokeSupabaseFunction<ListInvitationsRequest, ListInvitationsResponse>(
+    'listEmployeeInvitations',
+    input
   );
-  const result = await fn(input);
-  return result.data;
 }
 
 export async function callCompleteEmployeeActivation(): Promise<CompleteEmployeeActivationResponse> {
-  const functions = getFirebaseFunctions();
-  const fn = httpsCallable<Record<string, never>, CompleteEmployeeActivationResponse>(
-    functions,
-    'completeEmployeeActivation'
+  return invokeSupabaseFunction<Record<string, never>, CompleteEmployeeActivationResponse>(
+    'completeEmployeeActivation',
+    {}
   );
-  const result = await fn({});
-  return result.data;
 }

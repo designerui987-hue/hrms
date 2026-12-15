@@ -1,0 +1,107 @@
+import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
+import {
+  canCallerAssignRole,
+  corsHeaders,
+  errorResponse,
+  isHrOrAdmin,
+  jsonResponse,
+  verifyCaller,
+  writeAuditLog,
+  type RoleCode,
+} from '../_shared/auth.ts';
+
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+
+  const verified = await verifyCaller(req);
+  if (verified instanceof Response) return verified;
+  const { adminClient, caller } = verified;
+
+  if (!isHrOrAdmin(caller.role)) {
+    return errorResponse('Only HR/Tenant Administrators can update account status.', 403);
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return errorResponse('Invalid JSON request body.', 400);
+  }
+
+  const targetUid = String(body.targetUid ?? '').trim();
+  const nextStatus = String(body.nextStatus ?? '').trim();
+  if (!targetUid) {
+    return errorResponse('targetUid is required.', 400);
+  }
+  if (!['ACTIVE', 'INACTIVE', 'SUSPENDED'].includes(nextStatus)) {
+    return errorResponse('Invalid nextStatus.', 400);
+  }
+  if (targetUid === caller.uid) {
+    return errorResponse('You cannot change your own account status.', 403);
+  }
+
+  const { data: target, error: targetErr } = await adminClient
+    .from('users')
+    .select('uid, email, display_name, tenant_id, employee_id, role, status')
+    .eq('uid', targetUid)
+    .maybeSingle();
+
+  if (targetErr || !target) {
+    return errorResponse('Target user profile not found.', 404);
+  }
+  if (target.tenant_id !== caller.tenantId) {
+    return errorResponse('Cross-tenant account management is prohibited.', 403);
+  }
+  if (!canCallerAssignRole(caller.role, target.role as RoleCode)) {
+    return errorResponse(`Role ${caller.role} cannot manage ${target.role}.`, 403);
+  }
+
+  const authDisabled = nextStatus !== 'ACTIVE';
+  const { error: authErr } = await adminClient.auth.admin.updateUserById(targetUid, {
+    ban_duration: authDisabled ? '876000h' : 'none',
+  });
+  if (authErr) {
+    return errorResponse(authErr.message || 'Failed to update Auth status.', 400);
+  }
+
+  const { error: updErr } = await adminClient
+    .from('users')
+    .update({ status: nextStatus })
+    .eq('uid', targetUid)
+    .eq('tenant_id', caller.tenantId);
+
+  if (updErr) {
+    // Compensate Auth ban state
+    await adminClient.auth.admin.updateUserById(targetUid, {
+      ban_duration: target.status !== 'ACTIVE' ? '876000h' : 'none',
+    });
+    return errorResponse(updErr.message || 'Failed to update profile status.', 400);
+  }
+
+  await writeAuditLog(adminClient, {
+    tenantId: caller.tenantId,
+    eventType: 'USER_ACCOUNT_STATUS_UPDATED',
+    outcome: 'SUCCESS',
+    actorUid: caller.uid,
+    actorRole: caller.role,
+    actorEmployeeId: caller.employeeId,
+    targetResourceType: 'users',
+    targetResourceId: targetUid,
+    targetEmployeeId: target.employee_id,
+    metadata: { previousStatus: target.status, nextStatus },
+  });
+
+  return jsonResponse({
+    uid: target.uid,
+    email: target.email,
+    displayName: target.display_name,
+    tenantId: target.tenant_id,
+    employeeId: target.employee_id,
+    role: target.role,
+    previousStatus: target.status,
+    status: nextStatus,
+    authDisabled,
+  });
+});

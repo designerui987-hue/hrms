@@ -177,7 +177,7 @@ export async function writeAuditLog(
     }
   }
 
-  await adminClient.from('audit_logs').insert({
+  const { error } = await adminClient.from('audit_logs').insert({
     tenant_id: params.tenantId,
     event_type: params.eventType,
     outcome: params.outcome,
@@ -189,4 +189,8 @@ export async function writeAuditLog(
     target_employee_id: params.targetEmployeeId ?? null,
     metadata: safeMeta,
   });
+
+  if (error) {
+    throw new Error(`Audit log write failed: ${error.message}`);
+  }
 }

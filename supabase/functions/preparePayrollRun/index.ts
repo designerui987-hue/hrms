@@ -10,11 +10,15 @@ Deno.serve(async (req: Request) => {
   const { adminClient, caller } = verified;
 
   if (!isPayrollMakerRole(caller.role)) {
-    return errorResponse('Only Payroll Admin, Super Admin, or Tenant Owner can prepare payroll runs.', 403);
+    return errorResponse('Only Payroll Admin or Tenant Owner can prepare payroll runs.', 403);
   }
 
   let body: Record<string, unknown>;
   try { body = (await req.json()) as Record<string, unknown>; } catch { return errorResponse('Invalid JSON body.', 400); }
+
+  if (body.tenantId && String(body.tenantId).trim() !== caller.tenantId) {
+    return errorResponse('Cross-tenant payroll run creation is prohibited.', 403);
+  }
 
   const periodCode = String(body.periodCode ?? '').trim();
   const periodStart = String(body.periodStart ?? '').trim();
@@ -51,9 +55,12 @@ Deno.serve(async (req: Request) => {
     .select('*')
     .single();
 
-  if (insErr || !inserted) return errorResponse(insErr?.message || 'Unable to prepare payroll run.', 400);
+  if (insErr || !inserted) {
+    const isDup = /duplicate|unique/i.test(insErr?.message ?? '');
+    return errorResponse(insErr?.message || 'Unable to prepare payroll run.', isDup ? 409 : 400);
+  }
 
-  await adminClient.from('payroll_approval_history').insert({
+  const { error: histErr } = await adminClient.from('payroll_approval_history').insert({
     tenant_id: caller.tenantId,
     run_id: runId,
     actor_uid: caller.uid,
@@ -61,17 +68,26 @@ Deno.serve(async (req: Request) => {
     action: 'PREPARED',
   });
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'PAYROLL_RUN_PREPARED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'payroll_runs',
-    targetResourceId: runId,
-    metadata: { periodCode },
-  });
+  if (histErr) {
+    return errorResponse('Payroll run created, but approval history recording failed.', 500);
+  }
+
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'PAYROLL_RUN_PREPARED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'payroll_runs',
+      targetResourceId: runId,
+      metadata: { periodCode },
+    });
+  } catch (auditErr) {
+    console.error('[preparePayrollRun] audit write failed:', auditErr);
+    return errorResponse('Payroll run created, but required audit logging failed.', 500);
+  }
 
   return jsonResponse(mapPayrollRunRow(inserted));
 });

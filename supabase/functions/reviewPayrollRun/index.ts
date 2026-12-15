@@ -37,97 +37,59 @@ Deno.serve(async (req: Request) => {
     return errorResponse('runId and decision (APPROVED or REJECTED) are required.', 400);
   }
 
-  const { data: run, error: runErr } = await adminClient
-    .from('payroll_runs')
-    .select('*')
-    .eq('id', runId)
-    .eq('tenant_id', caller.tenantId)
-    .maybeSingle();
+  const { data: updated, error: rpcErr } = await adminClient.rpc('rpc_review_payroll_run', {
+    p_tenant_id: caller.tenantId,
+    p_run_id: runId,
+    p_actor_uid: caller.uid,
+    p_actor_role: caller.role,
+    p_decision: decision,
+    p_comment: reviewComment,
+  });
 
-  if (runErr || !run) {
-    return errorResponse('Payroll run not found.', 404);
+  if (rpcErr || !updated) {
+    const msg = rpcErr?.message ?? 'Failed to record payroll review decision.';
+    if (/MAKER_CHECKER_VIOLATION/i.test(msg)) {
+      try {
+        await writeAuditLog(adminClient, {
+          tenantId: caller.tenantId,
+          eventType: 'PAYROLL_REVIEW_DENIED_MAKER_CHECKER',
+          outcome: 'DENIED',
+          actorUid: caller.uid,
+          actorRole: caller.role,
+          actorEmployeeId: caller.employeeId,
+          targetResourceType: 'payroll_runs',
+          targetResourceId: runId,
+          metadata: { decision },
+        });
+      } catch (auditErr) {
+        console.error('[reviewPayrollRun] denied audit write failed:', auditErr);
+      }
+      return errorResponse(msg, 403);
+    }
+    const status = /NOT_FOUND/i.test(msg) ? 404 : /INVALID_STAGE/i.test(msg) ? 409 : 500;
+    return errorResponse(msg, status);
   }
 
-  if (run.stage !== 'CALCULATED') {
-    return errorResponse(
-      `Only CALCULATED payroll runs can be reviewed (current: ${run.stage}).`,
-      409
-    );
-  }
-
-  // Strict Maker/Checker separation of duties
-  const modifiedBy = Array.isArray(run.modified_by_uids)
-    ? (run.modified_by_uids as string[])
-    : [];
-  if (run.prepared_by_uid === caller.uid || modifiedBy.includes(caller.uid)) {
+  try {
     await writeAuditLog(adminClient, {
       tenantId: caller.tenantId,
-      eventType: 'PAYROLL_REVIEW_DENIED_MAKER_CHECKER',
-      outcome: 'DENIED',
+      eventType: decision === 'APPROVED' ? 'PAYROLL_APPROVED' : 'PAYROLL_REJECTED',
+      outcome: 'SUCCESS',
       actorUid: caller.uid,
       actorRole: caller.role,
       actorEmployeeId: caller.employeeId,
       targetResourceType: 'payroll_runs',
-      targetResourceId: run.id,
-      metadata: { periodCode: run.period_code, decision },
+      targetResourceId: runId,
+      metadata: {
+        periodCode: String((updated as Record<string, unknown>).period_code ?? ''),
+        decision,
+        nextStage: String((updated as Record<string, unknown>).stage ?? ''),
+      },
     });
-    return errorResponse(
-      'Maker/Checker violation: the preparer or modifier of a payroll run cannot review or approve it.',
-      403
-    );
+  } catch (auditErr) {
+    console.error('[reviewPayrollRun] audit write failed:', auditErr);
+    return errorResponse('Payroll review recorded, but required audit logging failed.', 500);
   }
 
-  const nowIso = new Date().toISOString();
-  const nextStage = decision === 'APPROVED' ? 'REVIEWED' : 'DRAFT';
-
-  const { data: updated, error: updateErr } = await adminClient
-    .from('payroll_runs')
-    .update({
-      stage: nextStage,
-      review_status: decision,
-      review_comment: reviewComment,
-      reviewed_by_uid: caller.uid,
-      reviewed_at: nowIso,
-      ...(decision === 'REJECTED' ? { submitted_for_review_at: null } : {}),
-    })
-    .eq('id', run.id)
-    .eq('tenant_id', caller.tenantId)
-    .select('*')
-    .single();
-
-  if (updateErr || !updated) {
-    return errorResponse('Failed to record payroll review decision.', 500);
-  }
-
-  await adminClient
-    .from('payslips')
-    .update({ stage: nextStage })
-    .eq('run_id', run.id)
-    .eq('tenant_id', caller.tenantId);
-
-  await adminClient.from('payroll_approval_history').insert({
-    tenant_id: caller.tenantId,
-    run_id: run.id,
-    action: decision === 'APPROVED' ? 'REVIEW_APPROVED' : 'REVIEW_REJECTED',
-    actor_uid: caller.uid,
-    actor_email: caller.email,
-    actor_role: caller.role,
-    previous_stage: run.stage,
-    next_stage: nextStage,
-    comment: reviewComment,
-  });
-
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: decision === 'APPROVED' ? 'PAYROLL_APPROVED' : 'PAYROLL_REJECTED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'payroll_runs',
-    targetResourceId: run.id,
-    metadata: { periodCode: run.period_code, decision, nextStage },
-  });
-
-  return jsonResponse(mapPayrollRunRow(updated));
+  return jsonResponse(mapPayrollRunRow(updated as Record<string, unknown>));
 });

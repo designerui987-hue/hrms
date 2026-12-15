@@ -171,18 +171,37 @@ export function formatInr(amount: number): string {
   }).format(Number(amount ?? 0));
 }
 
-export function openPrintablePayslipPdf(
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/\//g, '&#x2F;');
+}
+
+export function buildPrintablePayslipHtml(
   payslip: PayslipDoc,
   tenantLabel: string,
   employeeName?: string
-): void {
-  const win = window.open('', '_blank', 'width=860,height=720');
-  if (!win) return;
-  const html = `<!doctype html>
+): string {
+  const safeTenant = escapeHtml(tenantLabel);
+  const safePeriodCode = escapeHtml(payslip.periodCode);
+  const safeStage = escapeHtml(payslip.stage);
+  const safeEmpId = escapeHtml(payslip.employeeId);
+  const safeEmpName = escapeHtml(employeeName || payslip.employeeId);
+  const safePeriodStart = escapeHtml(payslip.periodStart);
+  const safePeriodEnd = escapeHtml(payslip.periodEnd);
+  const safeStructureId = escapeHtml(payslip.salaryStructureId);
+  const safeStructureVersion = escapeHtml(payslip.salaryStructureVersion);
+  const safePayslipId = escapeHtml(payslip.payslipId);
+
+  return `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
-  <title>Payslip ${payslip.periodCode} - ${payslip.employeeId}</title>
+  <title>Payslip ${safePeriodCode} - ${safeEmpId}</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; color: #14161c; padding: 32px; max-width: 760px; margin: 0 auto; }
     h1 { font-size: 20px; margin: 0 0 4px; }
@@ -199,28 +218,28 @@ export function openPrintablePayslipPdf(
 <body>
   <div style="display:flex;justify-content:space-between;align-items:flex-start;">
     <div>
-      <h1>${tenantLabel} — Employee Payslip</h1>
-      <div class="muted">Pay Period: ${payslip.periodCode} · Status: ${payslip.stage}</div>
+      <h1>${safeTenant} — Employee Payslip</h1>
+      <div class="muted">Pay Period: ${safePeriodCode} · Status: ${safeStage}</div>
     </div>
     <button onclick="window.print()" style="padding:8px 14px;background:#2b8bf2;color:#fff;border:none;cursor:pointer;">Print / Save PDF</button>
   </div>
   <div class="grid">
-    <div><strong>Employee ID:</strong> ${payslip.employeeId}</div>
-    <div><strong>Employee Name:</strong> ${employeeName || payslip.employeeId}</div>
-    <div><strong>Pay Period:</strong> ${payslip.periodStart} to ${payslip.periodEnd}</div>
-    <div><strong>Structure ID:</strong> ${payslip.salaryStructureId}</div>
-    <div><strong>Structure Version:</strong> v${payslip.salaryStructureVersion}</div>
-    <div><strong>Payslip ID:</strong> ${payslip.payslipId}</div>
+    <div><strong>Employee ID:</strong> ${safeEmpId}</div>
+    <div><strong>Employee Name:</strong> ${safeEmpName}</div>
+    <div><strong>Pay Period:</strong> ${safePeriodStart} to ${safePeriodEnd}</div>
+    <div><strong>Structure ID:</strong> ${safeStructureId}</div>
+    <div><strong>Structure Version:</strong> v${safeStructureVersion}</div>
+    <div><strong>Payslip ID:</strong> ${safePayslipId}</div>
   </div>
   <table>
     <thead><tr><th>Configured Component</th><th class="num">Amount (INR)</th></tr></thead>
     <tbody>
-      <tr><td>Basic Salary</td><td class="num">${formatInr(payslip.basicMonthly)}</td></tr>
-      <tr><td>Allowances</td><td class="num">${formatInr(payslip.allowancesMonthly)}</td></tr>
-      <tr><td>Other Earnings</td><td class="num">${formatInr(payslip.otherEarningsMonthly)}</td></tr>
-      <tr class="total"><td>Gross Earnings</td><td class="num">${formatInr(payslip.grossMonthly)}</td></tr>
-      <tr><td>Fixed Configured Deductions</td><td class="num">-${formatInr(payslip.fixedDeductionsMonthly)}</td></tr>
-      <tr class="total"><td>Estimated Net Pay</td><td class="num">${formatInr(payslip.netPay)}</td></tr>
+      <tr><td>Basic Salary</td><td class="num">${escapeHtml(formatInr(payslip.basicMonthly))}</td></tr>
+      <tr><td>Allowances</td><td class="num">${escapeHtml(formatInr(payslip.allowancesMonthly))}</td></tr>
+      <tr><td>Other Earnings</td><td class="num">${escapeHtml(formatInr(payslip.otherEarningsMonthly))}</td></tr>
+      <tr class="total"><td>Gross Earnings</td><td class="num">${escapeHtml(formatInr(payslip.grossMonthly))}</td></tr>
+      <tr><td>Fixed Configured Deductions</td><td class="num">-${escapeHtml(formatInr(payslip.fixedDeductionsMonthly))}</td></tr>
+      <tr class="total"><td>Estimated Net Pay</td><td class="num">${escapeHtml(formatInr(payslip.netPay))}</td></tr>
     </tbody>
   </table>
   <div class="notice">
@@ -229,6 +248,16 @@ export function openPrintablePayslipPdf(
   </div>
 </body>
 </html>`;
+}
+
+export function openPrintablePayslipPdf(
+  payslip: PayslipDoc,
+  tenantLabel: string,
+  employeeName?: string
+): void {
+  const win = window.open('', '_blank', 'width=860,height=720');
+  if (!win) return;
+  const html = buildPrintablePayslipHtml(payslip, tenantLabel, employeeName);
   win.document.write(html);
   win.document.close();
 }

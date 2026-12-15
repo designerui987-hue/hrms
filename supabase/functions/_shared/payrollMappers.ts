@@ -2,16 +2,46 @@ export function roundCurrency(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+/**
+ * Platform SUPER_ADMIN is strictly excluded from automatic tenant payroll
+ * maker/reviewer permissions to preserve platform vs. tenant boundary.
+ */
 export function isPayrollMakerRole(role: string): boolean {
-  return role === 'PAYROLL_ADMIN' || role === 'SUPER_ADMIN' || role === 'TENANT_OWNER';
+  return role === 'PAYROLL_ADMIN' || role === 'TENANT_OWNER';
 }
 
 export function isPayrollReviewerRole(role: string): boolean {
-  return role === 'PAYROLL_REVIEWER' || role === 'SUPER_ADMIN' || role === 'TENANT_OWNER';
+  return role === 'PAYROLL_REVIEWER' || role === 'TENANT_OWNER';
 }
 
 export function canViewAllPayrollRole(role: string): boolean {
   return isPayrollMakerRole(role) || isPayrollReviewerRole(role);
+}
+
+export function dateRangesOverlap(
+  aStart: string,
+  aEnd: string | null | undefined,
+  bStart: string,
+  bEnd: string | null | undefined
+): boolean {
+  const effectiveAEnd = aEnd && aEnd.trim() ? aEnd.trim() : '9999-12-31';
+  const effectiveBEnd = bEnd && bEnd.trim() ? bEnd.trim() : '9999-12-31';
+  return aStart <= effectiveBEnd && bStart <= effectiveAEnd;
+}
+
+export function selectSalaryStructureForPeriod<
+  T extends { effective_from: string; effective_to?: string | null; version?: number }
+>(
+  structures: readonly T[],
+  periodStart: string,
+  periodEnd: string
+): { status: 'FOUND'; structure: T } | { status: 'MISSING' } | { status: 'AMBIGUOUS'; count: number } {
+  const matching = structures.filter((s) =>
+    dateRangesOverlap(s.effective_from, s.effective_to ?? null, periodStart, periodEnd)
+  );
+  if (matching.length === 0) return { status: 'MISSING' };
+  if (matching.length > 1) return { status: 'AMBIGUOUS', count: matching.length };
+  return { status: 'FOUND', structure: matching[0] };
 }
 
 export function mapSalaryStructureRow(row: Record<string, unknown>) {

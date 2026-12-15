@@ -33,75 +33,38 @@ Deno.serve(async (req: Request) => {
     return errorResponse('runId is required.', 400);
   }
 
-  const { data: run, error: runErr } = await adminClient
-    .from('payroll_runs')
-    .select('*')
-    .eq('id', runId)
-    .eq('tenant_id', caller.tenantId)
-    .maybeSingle();
-
-  if (runErr || !run) {
-    return errorResponse('Payroll run not found.', 404);
-  }
-
-  if (run.stage !== 'CALCULATED') {
-    return errorResponse(
-      `Payroll run must be in CALCULATED stage to submit for review (current: ${run.stage}).`,
-      409
-    );
-  }
-
-  if (Number(run.employee_count ?? 0) <= 0) {
-    return errorResponse('Cannot submit a payroll run with zero calculated employees.', 409);
-  }
-
-  const nowIso = new Date().toISOString();
-  const currentModified = Array.isArray(run.modified_by_uids)
-    ? (run.modified_by_uids as string[])
-    : [];
-  const nextModified = currentModified.includes(caller.uid)
-    ? currentModified
-    : [...currentModified, caller.uid];
-
-  const { data: updated, error: updateErr } = await adminClient
-    .from('payroll_runs')
-    .update({
-      submitted_for_review_at: nowIso,
-      review_status: 'PENDING',
-      modified_by_uids: nextModified,
-    })
-    .eq('id', run.id)
-    .eq('tenant_id', caller.tenantId)
-    .select('*')
-    .single();
-
-  if (updateErr || !updated) {
-    return errorResponse('Failed to submit payroll run for review.', 500);
-  }
-
-  await adminClient.from('payroll_approval_history').insert({
-    tenant_id: caller.tenantId,
-    run_id: run.id,
-    action: 'SUBMIT_FOR_REVIEW',
-    actor_uid: caller.uid,
-    actor_email: caller.email,
-    actor_role: caller.role,
-    previous_stage: run.stage,
-    next_stage: updated.stage,
-    comment: 'Submitted for independent Checker review',
+  const { data: updated, error: rpcErr } = await adminClient.rpc('rpc_submit_payroll_for_review', {
+    p_tenant_id: caller.tenantId,
+    p_run_id: runId,
+    p_actor_uid: caller.uid,
+    p_actor_role: caller.role,
   });
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'PAYROLL_SUBMITTED_FOR_REVIEW',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'payroll_runs',
-    targetResourceId: run.id,
-    metadata: { periodCode: run.period_code, employeeCount: run.employee_count },
-  });
+  if (rpcErr || !updated) {
+    const msg = rpcErr?.message ?? 'Failed to submit payroll run for review.';
+    const status = /NOT_FOUND/i.test(msg) ? 404 : /INVALID_STAGE/i.test(msg) ? 409 : 500;
+    return errorResponse(msg, status);
+  }
 
-  return jsonResponse(mapPayrollRunRow(updated));
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'PAYROLL_SUBMITTED_FOR_REVIEW',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'payroll_runs',
+      targetResourceId: runId,
+      metadata: {
+        periodCode: String((updated as Record<string, unknown>).period_code ?? ''),
+        employeeCount: Number((updated as Record<string, unknown>).employee_count ?? 0),
+      },
+    });
+  } catch (auditErr) {
+    console.error('[submitPayrollForReview] audit write failed:', auditErr);
+    return errorResponse('Payroll submitted, but required audit logging failed.', 500);
+  }
+
+  return jsonResponse(mapPayrollRunRow(updated as Record<string, unknown>));
 });

@@ -42,6 +42,17 @@ export async function invokeSupabaseFunction<TReq, TRes>(
   payload: TReq
 ): Promise<TRes> {
   const supabase = getSupabaseClient();
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData?.session?.access_token) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (!refreshed?.session?.access_token) {
+      throw Object.assign(
+        new Error('Your authentication session has expired or is missing. Please sign in again.'),
+        { code: 'functions/unauthenticated' }
+      );
+    }
+  }
+
   const { data, error } = await supabase.functions.invoke<TRes>(functionName, {
     body: payload as Record<string, unknown>,
   });
@@ -49,7 +60,18 @@ export async function invokeSupabaseFunction<TReq, TRes>(
   if (error) {
     const ctx = (error as { context?: Response }).context;
     const status = typeof ctx?.status === 'number' ? ctx.status : 0;
-    let message = error.message || `Supabase Edge Function (${functionName}) failed.`;
+    const rawMessage = error.message || `Supabase Edge Function (${functionName}) failed.`;
+    let message = rawMessage;
+
+    if (
+      status === 0 &&
+      /Failed to send a request to the Edge Function|FunctionsFetchError|NetworkError|fetch/i.test(
+        rawMessage
+      )
+    ) {
+      message = `Unable to reach the '${functionName}' Edge Function. Verify your network connection and confirm the Edge Function is deployed to Supabase with CORS enabled.`;
+    }
+
     if (ctx && typeof ctx.json === 'function') {
       try {
         const parsed = (await ctx.json()) as { error?: unknown; message?: unknown };

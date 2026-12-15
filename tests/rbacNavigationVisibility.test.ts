@@ -5,19 +5,17 @@ import { describe, it } from 'node:test';
 import {
   ROLE_PERMISSION_MATRIX,
   RoleCode,
-  SessionMode,
   TrustedAuthPrincipal,
   canAccessModule,
   roleHasPermission,
 } from '../functions/src/rbac';
-import { PERSONAS } from '../src/data/vetanosSeed';
 import {
-  DEMO_ONLY_MODULES,
+  EMPLOYEE_PORTAL_MODULES,
   MODULE_RBAC_MAP,
   isWorkspaceModuleAuthorized,
 } from '../src/rbac/moduleAccess';
 
-function makePrincipal(role: RoleCode, sessionMode: SessionMode): TrustedAuthPrincipal {
+function makePrincipal(role: RoleCode): TrustedAuthPrincipal {
   return {
     uid: `uid-${role.toLowerCase()}`,
     email: `${role.toLowerCase()}@vetanos.test`,
@@ -26,7 +24,7 @@ function makePrincipal(role: RoleCode, sessionMode: SessionMode): TrustedAuthPri
     employeeId: 'EMP-1001',
     role,
     status: 'ACTIVE',
-    sessionMode,
+    sessionMode: 'live',
   };
 }
 
@@ -68,61 +66,29 @@ describe('TASK 06.7 — Role-Based Experience, Navigation & Data Visibility', ()
     assert.equal(roleHasPermission('EMPLOYEE', 'payroll.view_all'), false);
   });
 
-  it('blocks demoOnly modules in Live mode even for SUPER_ADMIN / TENANT_OWNER', () => {
-    const ownerLive = makePrincipal('TENANT_OWNER', 'live');
-    const empLive = makePrincipal('EMPLOYEE', 'live');
-    for (const demoMod of DEMO_ONLY_MODULES) {
+  it('authorizes core live modules according to RBAC and restricts EMPLOYEE to self-service modules', () => {
+    const ownerLive = makePrincipal('TENANT_OWNER');
+    const empLive = makePrincipal('EMPLOYEE');
+
+    for (const mod of ['dashboard', 'people', 'attendance', 'leave', 'payroll'] as const) {
       assert.equal(
-        isWorkspaceModuleAuthorized(demoMod, false, (m) => canAccessModule(ownerLive, m, 'live')),
-        false,
-        `Expected ${demoMod} to be blocked in Live mode`
+        isWorkspaceModuleAuthorized(mod, (m) => canAccessModule(ownerLive, m, 'live'), 'TENANT_OWNER'),
+        true,
+        `Expected ${mod} to be authorized for TENANT_OWNER`
+      );
+      assert.equal(
+        isWorkspaceModuleAuthorized(mod, (m) => canAccessModule(empLive, m, 'live'), 'EMPLOYEE'),
+        EMPLOYEE_PORTAL_MODULES.has(mod)
       );
     }
 
-    // Core live modules remain authorized according to RBAC
-    assert.equal(
-      isWorkspaceModuleAuthorized('leave', false, (m) => canAccessModule(empLive, m, 'live')),
-      true
-    );
-    assert.equal(
-      isWorkspaceModuleAuthorized('attendance', false, (m) => canAccessModule(empLive, m, 'live')),
-      true
-    );
+    assert.equal(MODULE_RBAC_MAP.payroll, 'payroll');
+    assert.ok(ROLE_PERMISSION_MATRIX.EMPLOYEE.length < ROLE_PERMISSION_MATRIX.SUPER_ADMIN.length);
   });
 
-  it('protects Demo Preview module access across all 6 Demo personas', () => {
-    assert.ok(PERSONAS.length >= 6);
-    const empPersona = PERSONAS.find((p) => p.role === 'EMPLOYEE');
-    const adminPersona = PERSONAS.find((p) => p.role === 'SUPER_ADMIN');
-    assert.ok(empPersona && adminPersona);
-    const empDemo = makePrincipal(empPersona.role, 'demo_preview');
-    const adminDemo = makePrincipal(adminPersona.role, 'demo_preview');
-
-    assert.equal(
-      isWorkspaceModuleAuthorized('settings', true, (m) =>
-        canAccessModule(empDemo, m, 'demo_preview')
-      ),
-      false
-    );
-    assert.equal(
-      isWorkspaceModuleAuthorized('settings', true, (m) =>
-        canAccessModule(adminDemo, m, 'demo_preview')
-      ),
-      true
-    );
-    assert.equal(MODULE_RBAC_MAP.settings, 'administration');
-    assert.ok(ROLE_PERMISSION_MATRIX[empPersona.role].length < ROLE_PERMISSION_MATRIX[adminPersona.role].length);
-  });
-
-  it('verifies App.tsx gates module mounting on activeModuleAuthorized and useHrmsStore blocks persona switch in Live mode', () => {
+  it('verifies App.tsx gates module mounting on activeModuleAuthorized', () => {
     const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
     assert.ok(appSrc.includes('isWorkspaceModuleAuthorized('));
     assert.ok(appSrc.includes('{!activeModuleAuthorized ? null :'));
-
-    const storeSrc = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/state/useHrmsStore.ts'),
-      'utf8'
-    );
-    assert.ok(storeSrc.includes('if (isLiveAuthenticated)'));
   });
 });

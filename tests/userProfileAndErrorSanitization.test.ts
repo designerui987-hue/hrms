@@ -1,10 +1,5 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import {
-  OperationType,
-  handleFirestoreError,
-  sanitizeFirestoreError,
-} from '../src/lib/firebase';
 import { TrustedAuthPrincipal } from '../src/rbac';
 import { loadLiveTenantProfilesForPrincipal } from '../src/services/peopleDashboardService';
 import {
@@ -24,57 +19,7 @@ function makeFirestoreTimestamp(iso = '2026-12-12T08:00:00.000Z') {
   };
 }
 
-describe('VetanOS TASK 05.1.2 — BUG-01 & BUG-03 Regression Suite', () => {
-  it('BUG-01: sanitizes Firestore errors and never logs or throws email, UID, provider info, or raw paths', () => {
-    const sensitiveEmail = 'confidential.employee@meridiancloud.in';
-    const sensitiveUid = 'uid-secret-998877';
-    const sensitivePath = `users/${sensitiveUid}`;
-    const rawFirebaseErr = Object.assign(
-      new Error(`Missing permissions for ${sensitiveEmail} (${sensitiveUid}) at ${sensitivePath}`),
-      { code: 'firestore/permission-denied' }
-    );
-
-    const sanitized = sanitizeFirestoreError(rawFirebaseErr, OperationType.GET);
-    assert.equal(sanitized.operationType, OperationType.GET);
-    assert.equal(sanitized.code, 'permission-denied');
-    assert.equal(sanitized.category, 'permission');
-    assert.equal(sanitized.message.includes(sensitiveEmail), false);
-    assert.equal(sanitized.message.includes(sensitiveUid), false);
-
-    const loggedCalls: string[] = [];
-    const originalConsoleError = console.error;
-    console.error = (...args: unknown[]) => {
-      loggedCalls.push(args.map((a) => String(a)).join(' '));
-    };
-
-    try {
-      assert.throws(
-        () => handleFirestoreError(rawFirebaseErr, OperationType.GET, sensitivePath),
-        (err: unknown) => {
-          assert.ok(err instanceof Error);
-          assert.equal(err.message, sanitized.message);
-          assert.equal(err.message.includes(sensitiveEmail), false);
-          assert.equal(err.message.includes(sensitiveUid), false);
-          assert.equal(err.message.includes(sensitivePath), false);
-          assert.equal(err.message.includes('authInfo'), false);
-          assert.equal(err.message.includes('providerInfo'), false);
-          return true;
-        }
-      );
-    } finally {
-      console.error = originalConsoleError;
-    }
-
-    assert.equal(loggedCalls.length, 1);
-    const logged = loggedCalls[0];
-    assert.equal(logged.includes('permission-denied'), true);
-    assert.equal(logged.includes(sensitiveEmail), false);
-    assert.equal(logged.includes(sensitiveUid), false);
-    assert.equal(logged.includes(sensitivePath), false);
-    assert.equal(logged.includes('authInfo'), false);
-    assert.equal(logged.includes('providerInfo'), false);
-  });
-
+describe('VetanOS TASK 05.1.2 — Pagination & Tenant Isolation Regression Suite', () => {
   it('BUG-03: paginates > 100 tenant user profiles alphabetically with no duplicates, strict tenant isolation, and clean end-of-results', async () => {
     const totalMeridian = 125;
     const allDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
@@ -562,109 +507,5 @@ describe('VetanOS TASK 05.1.2 — BUG-01 & BUG-03 Regression Suite', () => {
     assert.equal(seenCursors[3].displayName, longName);
     assert.equal((seenCursors[3].displayName as string).length, 700);
     assert.equal(seenCursors[3].uid, 'uid-long');
-  });
-
-  it('BUG-03 snapshot cursor: handles non-scalar Firestore Map/Timestamp values losslessly and validates snapshot UID consistency', () => {
-    const validTs = makeFirestoreTimestamp();
-    const mapDocData = {
-      uid: 'uid-map-1',
-      email: 'map@meridiancloud.in',
-      displayName: { malformed: true },
-      tenantId: 'meridian-cloud',
-      employeeId: 'emp-map',
-      role: 'EMPLOYEE',
-      status: 'ACTIVE',
-      createdAt: validTs,
-      updatedAt: validTs,
-    };
-    const fakeSnapshot = {
-      id: 'uid-map-1',
-      exists: () => true,
-      data: () => mapDocData,
-      ref: {
-        id: 'uid-map-1',
-        path: 'users/uid-map-1',
-        parent: { id: 'users' },
-        firestore: { databaseId: 'ai-studio-hrms-caa2d45c-3d76-4071-9100-6e6c74b7a179' },
-      },
-    };
-
-    // Rejects arbitrary objects lacking real Firestore DocumentReference metadata or wrong collection
-    assert.throws(
-      () =>
-        validateUserProfilePageCursor({
-          uid: 'uid-map-1',
-          snapshot: { id: 'uid-map-1', exists: () => true, data: () => mapDocData },
-        }),
-      /Invalid user profile pagination cursor snapshot/
-    );
-    assert.throws(
-      () =>
-        validateUserProfilePageCursor({
-          uid: 'uid-map-1',
-          snapshot: {
-            ...fakeSnapshot,
-            ref: { ...fakeSnapshot.ref, path: 'employees/uid-map-1', parent: { id: 'employees' } },
-          },
-        }),
-      /Invalid user profile pagination cursor snapshot/
-    );
-    // Rejects non-existent compat snapshot (exists: false) and accepts existing compat snapshot (exists: true)
-    assert.throws(
-      () =>
-        validateUserProfilePageCursor({
-          uid: 'uid-map-1',
-          snapshot: { ...fakeSnapshot, exists: false },
-        }),
-      /Invalid user profile pagination cursor snapshot/
-    );
-    assert.equal(
-      validateUserProfilePageCursor({
-        uid: 'uid-map-1',
-        snapshot: { ...fakeSnapshot, exists: true },
-      }).uid,
-      'uid-map-1'
-    );
-
-    // Without snapshot, non-scalar displayName fails loudly
-    assert.throws(
-      () =>
-        buildTenantUserProfilePage(
-          [
-            { id: 'uid-map-1', data: mapDocData },
-            { id: 'uid-next', data: { ...mapDocData, uid: 'uid-next', displayName: 'Zara' } },
-          ],
-          'meridian-cloud',
-          1
-        ),
-      /non-scalar displayName/
-    );
-
-    // With DocumentSnapshot attached, non-scalar displayName succeeds losslessly
-    const pageWithSnap = buildTenantUserProfilePage(
-      [
-        { id: 'uid-map-1', data: mapDocData, snapshot: fakeSnapshot },
-        { id: 'uid-next', data: { ...mapDocData, uid: 'uid-next', displayName: 'Zara' } },
-      ],
-      'meridian-cloud',
-      1
-    );
-    assert.equal(pageWithSnap.profiles.length, 0);
-    assert.equal(pageWithSnap.hasMore, true);
-    assert.equal(pageWithSnap.nextCursor?.uid, 'uid-map-1');
-    assert.equal(pageWithSnap.nextCursor?.snapshot, fakeSnapshot);
-    assert.equal(pageWithSnap.nextCursor?.displayName, undefined);
-
-    // validateUserProfilePageCursor accepts matching snapshot and rejects UID mismatch
-    const validated = validateUserProfilePageCursor(pageWithSnap.nextCursor);
-    assert.equal(validated.snapshot, fakeSnapshot);
-    assert.throws(
-      () =>
-        validateUserProfilePageCursor({
-          uid: 'uid-other',
-          snapshot: fakeSnapshot,
-        }),
-      /Invalid user profile pagination cursor snapshot/
-    );
   });
 });

@@ -26,10 +26,8 @@ import {
   executeUpdateEmployeeAccountStatus,
 } from '../functions/src/provisioningCore';
 import { executeAuthorizePayrollTransition } from '../functions/src/payrollAuthorizationCore';
-import { buildDemoRbacPrincipal, buildLiveRbacPrincipal } from '../src/rbac';
+import { buildLiveRbacPrincipal } from '../src/rbac';
 import { SUPPORTED_ROLES as PROFILE_SUPPORTED_ROLES } from '../src/services/userProfileService';
-import { PERSONAS } from '../src/data/vetanosSeed';
-import { resolveInitialDatasetForMode } from '../src/state/useHrmsStore';
 
 function makeLivePrincipal(overrides: Partial<TrustedAuthPrincipal> = {}): TrustedAuthPrincipal {
   return {
@@ -668,39 +666,8 @@ describe('VetanOS TASK 04.1 — Role-Based Access Control (RBAC) Foundation', ()
     assert.deepEqual(getAccessibleModules(unverifiedAdmin, 'live'), []);
   });
 
-  it('10. Strictly isolates Demo Preview permissions from Live authenticated sessions', () => {
-    const demoSuper = buildDemoRbacPrincipal(PERSONAS.find((p) => p.role === 'SUPER_ADMIN'));
-    assert.ok(demoSuper, 'Demo SUPER_ADMIN principal should construct cleanly');
-    assert.equal(demoSuper.sessionMode, 'demo_preview');
-
-    // Demo principal is allowed in demo_preview environment
-    assert.equal(
-      authorizeAction(demoSuper, 'administration.provision_users', {
-        tenantId: demoSuper.tenantId,
-        environment: 'demo_preview',
-      }).allowed,
-      true
-    );
-
-    // Demo principal MUST NEVER authorize live actions or live modules
-    const demoTryingLive = authorizeAction(demoSuper, 'administration.provision_users', {
-      tenantId: demoSuper.tenantId,
-      environment: 'live',
-    });
-    assert.equal(demoTryingLive.allowed, false);
-    assert.equal(demoTryingLive.reasonCode, 'DEMO_LIVE_ISOLATION_VIOLATION');
-    assert.equal(canAccessModule(demoSuper, 'dashboard', 'live'), false);
-
-    // Live principal cannot authorize demo_preview environment
-    const liveSuper = makeLivePrincipal({ role: 'SUPER_ADMIN' });
-    const liveTryingDemo = authorizeAction(liveSuper, 'dashboard.view', {
-      tenantId: liveSuper.tenantId,
-      environment: 'demo_preview',
-    });
-    assert.equal(liveTryingDemo.allowed, false);
-    assert.equal(liveTryingDemo.reasonCode, 'DEMO_LIVE_ISOLATION_VIOLATION');
-
-    // buildLiveRbacPrincipal rejects mismatched Firebase UID or email
+  it('10. Rejects mismatched auth UID or email in buildLiveRbacPrincipal', () => {
+    // buildLiveRbacPrincipal rejects mismatched UID or email
     assert.equal(
       buildLiveRbacPrincipal(
         { uid: 'uid-a', email: 'a@meridiancloud.in', emailVerified: true },
@@ -1110,14 +1077,6 @@ describe('VetanOS TASK 04.1 — Role-Based Access Control (RBAC) Foundation', ()
         ),
       (err: unknown) => err instanceof ProvisioningError && err.code === 'permission-denied'
     );
-
-    // Live Workspace NEVER loads seeded demo employees, attendance, leave, or payroll records
-    const liveDataset = resolveInitialDatasetForMode('live');
-    assert.equal(liveDataset.employees.length, 0);
-    assert.equal(liveDataset.attendance.length, 0);
-    assert.equal(liveDataset.leaveRequests.length, 0);
-    assert.equal(liveDataset.notifications.length, 0);
-    assert.deepEqual(liveDataset.payrollByTenant, {});
   });
 
   it('14. Enforces TENANT_OWNER and HR_EXECUTIVE permissions, hierarchy, and platform isolation (TASK 05.4)', () => {

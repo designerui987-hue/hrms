@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, it } from 'node:test';
 import {
   executeUpdateOwnPersonalProfile,
@@ -19,14 +17,11 @@ import {
   MAX_PROFILE_PHOTO_BYTES,
   validateProfilePhotoFile,
 } from '../src/components/EmployeeProfileView';
-import { PERSONAS, createInitialSeedData } from '../src/data/vetanosSeed';
-import { DEMO_DOCUMENTS } from '../src/demo/demoSeedExpanded';
 import {
   EMPLOYEE_PORTAL_MODULES,
   isEmployeeSelfServiceRole,
   isWorkspaceModuleAuthorized,
 } from '../src/rbac/moduleAccess';
-import { scopeDemoEmployeesForPrincipal } from '../src/services/peopleDashboardService';
 import {
   buildEmployeeProfilePhotoPath,
   deleteEmployeeProfilePhoto,
@@ -141,7 +136,7 @@ function createSelfProfileHarness() {
 }
 
 describe('TASK 06.17 — Employee Portal Redesign & Self-Service Isolation', () => {
-  it('enforces strict employee self-service module boundaries in both Demo Preview and Live modes', () => {
+  it('enforces strict employee self-service module boundaries in Live mode', () => {
     assert.equal(isEmployeeSelfServiceRole('EMPLOYEE'), true);
     assert.equal(isEmployeeSelfServiceRole('HR_ADMIN'), false);
     assert.equal(isEmployeeSelfServiceRole('MANAGER'), false);
@@ -161,44 +156,14 @@ describe('TASK 06.17 — Employee Portal Redesign & Self-Service Isolation', () 
         m
       );
 
-    // Allowed in Demo Preview for EMPLOYEE
     for (const mod of EMPLOYEE_PORTAL_MODULES) {
       assert.equal(
-        isWorkspaceModuleAuthorized(mod, true, canAccessEmployee, 'EMPLOYEE'),
+        isWorkspaceModuleAuthorized(mod, canAccessEmployee, 'EMPLOYEE'),
         true,
-        `EMPLOYEE should access ${mod} in Demo Preview`
+        `EMPLOYEE should access ${mod}`
       );
     }
 
-    // Documents is Demo-only, so blocked in Live mode even for EMPLOYEE
-    assert.equal(isWorkspaceModuleAuthorized('documents', false, canAccessEmployee, 'EMPLOYEE'), false);
-
-    // Company-wide HR/admin modules must be blocked for EMPLOYEE even in Demo Preview
-    const blockedForEmployee = [
-      'organization',
-      'onboarding',
-      'recruitment',
-      'performance',
-      'expenses',
-      'assets',
-      'reports',
-      'settings',
-    ] as const;
-
-    for (const mod of blockedForEmployee) {
-      assert.equal(
-        isWorkspaceModuleAuthorized(mod, true, canAccessEmployee, 'EMPLOYEE'),
-        false,
-        `EMPLOYEE must be blocked from ${mod}`
-      );
-      assert.equal(
-        isWorkspaceModuleAuthorized(mod, false, canAccessEmployee, 'EMPLOYEE'),
-        false,
-        `EMPLOYEE must be blocked from ${mod} in Live mode`
-      );
-    }
-
-    // HR_ADMIN retains access to company-wide modules in Demo Preview
     const canAccessHr = (m: RbacModule) =>
       canAccessModule(
         {
@@ -209,12 +174,11 @@ describe('TASK 06.17 — Employee Portal Redesign & Self-Service Isolation', () 
           tenantId: 'meridian-cloud',
           employeeId: 'MC-1001',
           status: 'ACTIVE',
-          sessionMode: 'demo_preview',
+          sessionMode: 'live',
         },
         m
       );
-    assert.equal(isWorkspaceModuleAuthorized('organization', true, canAccessHr, 'HR_ADMIN'), true);
-    assert.equal(isWorkspaceModuleAuthorized('recruitment', true, canAccessHr, 'HR_ADMIN'), true);
+    assert.equal(isWorkspaceModuleAuthorized('people', canAccessHr, 'HR_ADMIN'), true);
   });
 
   it('validates profile photo MIME type and 2MB size boundary', () => {
@@ -286,36 +250,6 @@ describe('TASK 06.17 — Employee Portal Redesign & Self-Service Isolation', () 
         err.code === 'permission-denied' &&
         /Cross-tenant/i.test(err.message)
     );
-  });
-
-  it('scopes Demo Employee documents and people records strictly to the employee', () => {
-    const employeePersona = PERSONAS.find((p) => p.role === 'EMPLOYEE');
-    assert.ok(employeePersona, 'Demo EMPLOYEE persona must exist');
-
-    const seed = createInitialSeedData();
-    const tenantEmps = seed.employees.filter((e) => e.tenantId === employeePersona.tenantId);
-    const scoped = scopeDemoEmployeesForPrincipal(
-      {
-        uid: employeePersona.id,
-        email: employeePersona.email,
-        emailVerified: true,
-        role: employeePersona.role,
-        tenantId: employeePersona.tenantId,
-        employeeId: employeePersona.employeeId,
-        status: 'ACTIVE',
-        sessionMode: 'demo_preview',
-      },
-      tenantEmps,
-      seed.employees
-    );
-
-    assert.equal(scoped.length, 1);
-    assert.equal(scoped[0].id, employeePersona.employeeId);
-
-    const scopedDocs = DEMO_DOCUMENTS.filter(
-      (d) => d.ownerName === employeePersona.name || d.category === 'POLICY'
-    );
-    assert.ok(scopedDocs.every((d) => d.ownerName === employeePersona.name || d.category === 'POLICY'));
   });
 
   it('validates photoPath ownership on executeUpdateOwnPersonalProfile and omits personal values from audit logs', async () => {
@@ -424,7 +358,7 @@ describe('TASK 06.17 — Employee Portal Redesign & Self-Service Isolation', () 
     );
   });
 
-  it('enforces Demo/Live isolation and canonical Storage paths in profilePhotoService', async () => {
+  it('enforces canonical Storage paths and live-only session gating in profilePhotoService', async () => {
     const p = buildEmployeeProfilePhotoPath('meridian-cloud', 'MC-1042', 'image/webp', 12345);
     assert.equal(p, 'tenants/meridian-cloud/employees/MC-1042/profile/avatar-12345.webp');
     assert.equal(isAuthorizedEmployeePhotoPath(p, 'meridian-cloud', 'MC-1042'), true);
@@ -441,7 +375,7 @@ describe('TASK 06.17 — Employee Portal Redesign & Self-Service Isolation', () 
           employeeId: 'MC-1042',
           file: { type: 'image/png', size: 1024 } as File,
         }),
-      /Demo Preview mode cannot upload files to Live Firebase Storage/
+      /Only live authenticated sessions can upload files to Supabase Storage/
     );
 
     await assert.rejects(
@@ -452,18 +386,7 @@ describe('TASK 06.17 — Employee Portal Redesign & Self-Service Isolation', () 
           tenantId: 'meridian-cloud',
           employeeId: 'MC-1042',
         }),
-      /Demo Preview mode cannot delete files from Live Firebase Storage/
+      /Only live authenticated sessions can delete files from Supabase Storage/
     );
-  });
-
-  it('enforces strict owner/HR read scoping and 2MB JPEG/PNG/WebP write rules in storage.rules', () => {
-    const rules = fs.readFileSync(path.resolve(process.cwd(), 'storage.rules'), 'utf8');
-    assert.match(rules, /match \/tenants\/\{tenantId\}\/employees\/\{employeeId\}\/profile\/\{fileName\}/);
-    assert.match(rules, /allow read:\s*if isSignedInVerified\(\)\s*&&\s*\(isOwnerEmployee\(tenantId, employeeId\)\s*\|\|\s*isTenantHrAdmin\(tenantId\)\)/);
-    assert.match(rules, /allow create, update:\s*if isSignedInVerified\(\)\s*&&\s*isOwnerEmployee\(tenantId, employeeId\)/);
-    assert.match(rules, /request\.resource\.size <= 2 \* 1024 \* 1024/);
-    assert.match(rules, /request\.resource\.contentType\.matches\('image\/\(jpeg\|png\|webp\)'\)/);
-    assert.match(rules, /allow delete:\s*if isSignedInVerified\(\)\s*&&\s*isOwnerEmployee\(tenantId, employeeId\)/);
-    assert.match(rules, /match \/\{allPaths=\*\*\}\s*\{\s*allow read, write: if false;\s*\}/);
   });
 });

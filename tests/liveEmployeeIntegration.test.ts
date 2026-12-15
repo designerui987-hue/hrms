@@ -11,7 +11,6 @@ import {
   filterAndSortEmployees,
   formatEmployeeMasterError,
 } from '../src/services/employeeMasterService';
-import { resolveInitialDatasetForMode, shouldPersistDemoStorage } from '../src/state/useHrmsStore';
 
 const SAMPLE_EMPLOYEES: readonly EmployeeDirectoryDto[] = [
   {
@@ -86,7 +85,7 @@ describe('TASK 06.2 — Live Employee Management Frontend Integration', () => {
     );
   });
 
-  it('formats Cloud Functions errors cleanly and preserves Live/Demo isolation', () => {
+  it('formats backend errors cleanly', () => {
     assert.ok(
       formatEmployeeMasterError({ code: 'functions/already-exists' }).includes('already exists')
     );
@@ -96,9 +95,5 @@ describe('TASK 06.2 — Live Employee Management Frontend Integration', () => {
     assert.ok(
       formatEmployeeMasterError({ code: 'functions/unauthenticated' }).includes('expired')
     );
-
-    const liveData = resolveInitialDatasetForMode('live');
-    assert.equal(liveData.employees.length, 0);
-    assert.equal(shouldPersistDemoStorage('live'), false);
   });
 });

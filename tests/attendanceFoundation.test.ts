@@ -19,13 +19,10 @@ import {
   ProvisioningError,
   StoredUserProfileRecord,
 } from '../functions/src/provisioningCore';
-import { AuditEventRecord, SUPPORTED_ROLES, buildDemoRbacPrincipal } from '../src/rbac';
-import { PERSONAS, createInitialSeedData } from '../src/data/vetanosSeed';
+import { AuditEventRecord, SUPPORTED_ROLES } from '../src/rbac';
 import {
   classifyAttendanceCallableError,
-  resolveDemoAttendanceScope,
   resolveLiveAttendanceScope,
-  scopeDemoAttendanceForPrincipal,
 } from '../src/services/attendanceService';
 
 interface TestHarness {
@@ -770,16 +767,7 @@ describe('VetanOS TASK 04.3 — Attendance Foundation', () => {
     assert.equal(collectedCorrections, largeCorrectionsCount);
   });
 
-  it('7. Strictly isolates Demo Preview from Live attendance services with zero silent fallback', () => {
-    const dataset = createInitialSeedData();
-    const demoSuper = buildDemoRbacPrincipal(PERSONAS.find((p) => p.role === 'SUPER_ADMIN')!);
-    const demoMgr = buildDemoRbacPrincipal(PERSONAS.find((p) => p.role === 'MANAGER')!);
-    const demoEmp = buildDemoRbacPrincipal(PERSONAS.find((p) => p.role === 'EMPLOYEE')!);
-
-    // Demo principal rejected by Live scope resolver
-    assert.equal(resolveLiveAttendanceScope(demoSuper), 'none');
-
-    // Live principal rejected by Demo Preview scope resolver & dataset filter
+  it('7. Resolves Live attendance scopes for all supported roles and classifies unavailable backend errors', () => {
     const liveSuper = {
       uid: 'uid-m-super',
       email: 'super@meridiancloud.in',
@@ -790,36 +778,6 @@ describe('VetanOS TASK 04.3 — Attendance Foundation', () => {
       status: 'ACTIVE' as const,
       sessionMode: 'live' as const,
     };
-    assert.equal(resolveDemoAttendanceScope(liveSuper), 'none');
-    assert.deepEqual(
-      scopeDemoAttendanceForPrincipal(liveSuper, dataset.attendance, dataset.employees),
-      []
-    );
-
-    // Demo scoping enforces tenant isolation, team scope, and employee self scope
-    const superDemoLogs = scopeDemoAttendanceForPrincipal(
-      demoSuper,
-      dataset.attendance,
-      dataset.employees
-    );
-    assert.ok(superDemoLogs.length > 0);
-    assert.ok(superDemoLogs.every((a) => a.tenantId === 'meridian-cloud'));
-
-    const mgrDemoLogs = scopeDemoAttendanceForPrincipal(
-      demoMgr,
-      dataset.attendance,
-      dataset.employees
-    );
-    assert.ok(mgrDemoLogs.length > 0 && mgrDemoLogs.length < superDemoLogs.length);
-    assert.ok(mgrDemoLogs.every((a) => a.tenantId === 'meridian-cloud'));
-
-    const empDemoLogs = scopeDemoAttendanceForPrincipal(
-      demoEmp,
-      dataset.attendance,
-      dataset.employees
-    );
-    assert.ok(empDemoLogs.length > 0);
-    assert.ok(empDemoLogs.every((a) => a.employeeId === 'emp-6'));
 
     // All 7 roles resolve valid Live scopes when authenticated as Live principals
     for (const role of SUPPORTED_ROLES) {
@@ -827,7 +785,7 @@ describe('VetanOS TASK 04.3 — Attendance Foundation', () => {
       assert.notEqual(s, 'none');
     }
 
-    // Unavailable Cloud Functions error is classified honestly (never silently falls back)
+    // Unavailable backend function error is classified honestly (never silently falls back)
     const classified = classifyAttendanceCallableError(
       { code: 'functions/not-found', message: 'Not Found' },
       'listAttendanceRecords'

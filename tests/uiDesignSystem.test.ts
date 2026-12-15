@@ -73,11 +73,10 @@ describe('TASK 06.4 — Global Design System & UI Primitives', () => {
 
   it('keeps Dashboard analytics charts strictly gated away from Employee self-service scope', () => {
     const dashSrc = fs.readFileSync(
-      path.resolve(process.cwd(), 'src/components/modules/DashboardModule.tsx'),
+      path.resolve(process.cwd(), 'src/components/live/LiveDashboardView.tsx'),
       'utf8'
     );
-    assert.ok(dashSrc.includes('!isSelfScope && metrics.canViewDepartmentChart'));
-    assert.ok(dashSrc.includes('TrendLineChartCard'));
+    assert.ok(dashSrc.includes('model.canViewTenantAccounts && summary && summary.totalAccounts > 0'));
     assert.ok(dashSrc.includes('DonutChartCard'));
   });
 });

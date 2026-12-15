@@ -8,7 +8,6 @@ import {
   formatUtcIsoToIstTime,
   generateClientIdempotencyKey,
 } from '../src/services/attendanceService';
-import { resolveInitialDatasetForMode, shouldPersistDemoStorage } from '../src/state/useHrmsStore';
 
 const SAMPLE_RECORDS: readonly AttendanceRecordDoc[] = [
   {
@@ -73,13 +72,9 @@ describe('TASK 06.3 — Live Attendance Integration Helpers', () => {
     assert.equal(byName[0].employeeId, 'EMP-101');
   });
 
-  it('formats IST times, worked minutes, and idempotency keys accurately and isolates Live/Demo state', () => {
+  it('formats IST times, worked minutes, and idempotency keys accurately', () => {
     assert.equal(formatMinutesAsHours(540), '9.0h');
     assert.ok(formatUtcIsoToIstTime('2026-04-09T04:00:00.000Z')?.includes('09:30'));
     assert.ok(generateClientIdempotencyKey('ci', '2026-04-10').startsWith('ci_20260410_'));
-
-    const liveData = resolveInitialDatasetForMode('live');
-    assert.equal(liveData.attendance.length, 0);
-    assert.equal(shouldPersistDemoStorage('live'), false);
   });
 });

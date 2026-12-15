@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Timestamp } from 'firebase/firestore';
 import {
   ProfileRequestCoordinator,
   resolveWorkspaceAccess,
@@ -20,15 +19,6 @@ import {
   normalizeEmail,
   validateAndResolveUserProfile,
 } from '../src/services/userProfileService';
-import {
-  DEMO_DATA_STORAGE_KEY,
-  DEMO_SESSION_STORAGE_KEY,
-  canRunDemoMutation,
-  createEmptyLiveDataset,
-  resolveInitialDatasetForMode,
-  shouldPersistDemoStorage,
-} from '../src/state/useHrmsStore';
-import { createInitialSeedData } from '../src/data/vetanosSeed';
 
 const SAMPLE_FIREBASE_USER: AuthUserSummary = {
   uid: 'uid_ananya_101',
@@ -46,8 +36,9 @@ const SECOND_FIREBASE_USER: AuthUserSummary = {
   emailVerified: true,
 };
 
-function makeTimestamp(iso: string): Timestamp {
-  return Timestamp.fromDate(new Date(iso));
+function makeTimestamp(iso: string) {
+  const date = new Date(iso);
+  return { toDate: () => date };
 }
 
 function makeValidRawProfile(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -82,7 +73,6 @@ test('1. Valid ACTIVE user profile with Firestore Timestamps resolves cleanly an
   assert.equal(profileResult.profile.updatedAt, '2026-12-11T09:00:00.000Z');
 
   const access = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: SAMPLE_FIREBASE_USER,
     profileResult,
@@ -141,7 +131,6 @@ test('3. Missing Firestore user profile blocks workspace entry with HR activatio
   assert.match(profileResult.message, /awaiting HR administrator activation/i);
 
   const access = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: SAMPLE_FIREBASE_USER,
     profileResult,
@@ -163,7 +152,6 @@ test('4. INACTIVE and SUSPENDED profiles are denied workspace entry', () => {
   assert.equal(inactiveResult.status, 'INACTIVE_ACCOUNT');
 
   const inactiveAccess = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: SAMPLE_FIREBASE_USER,
     profileResult: inactiveResult,
@@ -181,7 +169,6 @@ test('4. INACTIVE and SUSPENDED profiles are denied workspace entry', () => {
   assert.equal(suspendedResult.status, 'SUSPENDED_ACCOUNT');
 
   const suspendedAccess = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: SAMPLE_FIREBASE_USER,
     profileResult: suspendedResult,
@@ -252,7 +239,6 @@ test('6. UID mismatch and email mismatch are denied at both profile validation a
   assert.equal(userAProfile.status, 'ACTIVE');
 
   const crossUserAccess = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: SECOND_FIREBASE_USER,
     profileResult: userAProfile,
@@ -264,7 +250,6 @@ test('6. UID mismatch and email mismatch are denied at both profile validation a
 
   // Defense-in-depth: resolveWorkspaceAccess also denies if emails diverge for same UID
   const spoofedEmailAccess = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: { ...SAMPLE_FIREBASE_USER, email: 'different@meridiancloud.in' },
     profileResult: userAProfile,
@@ -365,69 +350,8 @@ test('8. Tenant identity resolution preserves exact provisioned tenantId without
   assert.notEqual(customPersona.tenantId, 'meridian-cloud');
 });
 
-test('9. Strict Live/Demo data & storage isolation: live session never accesses or persists demo data', () => {
-  let demoLoaderCalls = 0;
-  const spyLoadDemo = () => {
-    demoLoaderCalls += 1;
-    return createInitialSeedData();
-  };
-
-  // Live mode MUST NOT invoke demo loader and MUST start completely empty
-  const liveDataset = resolveInitialDatasetForMode('live', spyLoadDemo);
-  assert.equal(demoLoaderCalls, 0);
-  assert.equal(liveDataset.employees.length, 0);
-  assert.equal(liveDataset.attendance.length, 0);
-  assert.equal(liveDataset.leaveRequests.length, 0);
-  assert.equal(liveDataset.notifications.length, 0);
-  assert.equal(Object.keys(liveDataset.payrollByTenant).length, 0);
-
-  // Live mode MUST NEVER persist to demo localStorage or execute demo mutations
-  assert.equal(shouldPersistDemoStorage('live'), false);
-  assert.equal(canRunDemoMutation('live'), false);
-
-  // Demo Preview mode uses dedicated keys, loads seeded dataset, and permits demo persistence/mutations
-  assert.notEqual(DEMO_DATA_STORAGE_KEY, DEMO_SESSION_STORAGE_KEY);
-  assert.match(DEMO_DATA_STORAGE_KEY, /demo_preview/);
-  assert.match(DEMO_SESSION_STORAGE_KEY, /demo_preview/);
-  assert.equal(shouldPersistDemoStorage('demo_preview'), true);
-  assert.equal(canRunDemoMutation('demo_preview'), true);
-
-  const demoDataset = resolveInitialDatasetForMode('demo_preview', spyLoadDemo);
-  assert.equal(demoLoaderCalls, 1);
-  assert.ok(demoDataset.employees.length > 0);
-  assert.ok(Object.keys(demoDataset.payrollByTenant).length > 0);
-
-  // Explicit empty live dataset helper always produces fresh empty arrays/maps
-  const emptyCheck = createEmptyLiveDataset();
-  assert.deepEqual(emptyCheck, {
-    employees: [],
-    attendance: [],
-    leaveRequests: [],
-    notifications: [],
-    payrollByTenant: {},
-  });
-
-  // Demo Preview cannot override a real Firebase user with a missing profile
-  const missingProfile = validateAndResolveUserProfile(
-    SAMPLE_FIREBASE_USER.uid,
-    null,
-    SAMPLE_FIREBASE_USER.email
-  );
-  const blockedLive = resolveWorkspaceAccess({
-    demoPreviewEnabled: true,
-    authReady: true,
-    firebaseUser: SAMPLE_FIREBASE_USER,
-    profileResult: missingProfile,
-    authError: null,
-  });
-  assert.equal(blockedLive.canEnterWorkspace, false);
-  assert.equal(blockedLive.mode, 'live');
-  assert.equal(blockedLive.liveStatus, 'access_denied');
-});
-
 test('10. Session restoration loading state and clean sign-out transition', () => {
   const booting = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: false,
     firebaseUser: null,
     profileResult: null,
@@ -437,7 +361,6 @@ test('10. Session restoration loading state and clean sign-out transition', () =
   assert.equal(booting.liveStatus, 'loading');
 
   const fetchingProfile = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: SAMPLE_FIREBASE_USER,
     profileResult: null,
@@ -452,7 +375,6 @@ test('10. Session restoration loading state and clean sign-out transition', () =
     SAMPLE_FIREBASE_USER.email
   );
   const restored = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: SAMPLE_FIREBASE_USER,
     profileResult: activeProfile,
@@ -462,7 +384,6 @@ test('10. Session restoration loading state and clean sign-out transition', () =
   assert.equal(restored.liveStatus, 'authenticated_active');
 
   const signedOut = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: null,
     profileResult: null,
@@ -474,21 +395,19 @@ test('10. Session restoration loading state and clean sign-out transition', () =
 });
 
 test('11. Email/Password error formatting returns safe, non-enumerating messages', () => {
-  const invalidCred = formatAuthError({ code: 'auth/invalid-credential' });
-  const wrongPass = formatAuthError({ code: 'auth/wrong-password' });
-  const notFound = formatAuthError({ code: 'auth/user-not-found' });
-  const invalidEmail = formatAuthError({ code: 'auth/invalid-email' });
+  const invalidCred = formatAuthError({ code: 'invalid_credentials' });
+  const invalidLoginMsg = formatAuthError({ message: 'Invalid login credentials' });
+  const invalidEmailMsg = formatAuthError({ message: 'Invalid email or password' });
 
   // All credential failures produce the exact same generic message (no email enumeration)
-  assert.equal(invalidCred, wrongPass);
-  assert.equal(invalidCred, notFound);
-  assert.equal(invalidCred, invalidEmail);
+  assert.equal(invalidCred, invalidLoginMsg);
+  assert.equal(invalidCred, invalidEmailMsg);
   assert.doesNotMatch(invalidCred, /not found|does not exist|unregistered/i);
 
-  assert.match(formatAuthError({ code: 'auth/user-disabled' }), /disabled/i);
-  assert.match(formatAuthError({ code: 'auth/network-request-failed' }), /network error/i);
-  assert.match(formatAuthError({ code: 'auth/operation-not-allowed' }), /Email\/Password/i);
-  assert.match(formatAuthError({ code: 'auth/requires-recent-login' }), /current password/i);
+  assert.match(formatAuthError({ code: 'user_banned' }), /disabled/i);
+  assert.match(formatAuthError({ code: 'over_request_rate_limit' }), /too many attempts/i);
+  assert.match(formatAuthError({ message: 'Failed to fetch' }), /network error/i);
+  assert.match(formatAuthError({ code: 'weak_password' }), /stronger password/i);
 });
 
 test('12. Password reset handling never exposes whether an email address is registered', async () => {
@@ -501,9 +420,9 @@ test('12. Password reset handling never exposes whether an email address is regi
   assert.equal(okRes.message, PASSWORD_RESET_NEUTRAL_MESSAGE);
   assert.equal(sentTo, 'ananya.sharma@meridiancloud.in');
 
-  // Unknown account (auth/user-not-found) returns the EXACT same neutral confirmation
+  // Unknown account returns the EXACT same neutral confirmation
   const unknownRes = await executePasswordReset('nobody@meridiancloud.in', async () => {
-    throw { code: 'auth/user-not-found' };
+    throw { code: 'user_not_found' };
   });
   assert.equal(unknownRes.ok, true);
   assert.equal(unknownRes.message, PASSWORD_RESET_NEUTRAL_MESSAGE);
@@ -516,12 +435,12 @@ test('12. Password reset handling never exposes whether an email address is regi
   assert.equal(badFormat.ok, false);
   assert.equal(calledOnInvalid, false);
 
-  // Genuine network error is reported safely
-  const netErr = await executePasswordReset('ananya.sharma@meridiancloud.in', async () => {
-    throw { code: 'auth/network-request-failed' };
+  // Rate-limit error is reported safely
+  const rateErr = await executePasswordReset('ananya.sharma@meridiancloud.in', async () => {
+    throw { code: 'over_request_rate_limit' };
   });
-  assert.equal(netErr.ok, false);
-  assert.match(netErr.message, /network error/i);
+  assert.equal(rateErr.ok, false);
+  assert.match(rateErr.message, /too many attempts/i);
 });
 
 test('13. Unverified email blocks live workspace entry even when Firestore profile is ACTIVE', () => {
@@ -537,7 +456,6 @@ test('13. Unverified email blocks live workspace entry even when Firestore profi
   assert.equal(activeProfile.status, 'ACTIVE');
 
   const blocked = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: unverifiedUser,
     profileResult: activeProfile,
@@ -550,7 +468,6 @@ test('13. Unverified email blocks live workspace entry even when Firestore profi
 
   // Once emailVerified becomes true, live workspace access is granted
   const verified = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: { ...unverifiedUser, emailVerified: true },
     profileResult: activeProfile,
@@ -558,32 +475,6 @@ test('13. Unverified email blocks live workspace entry even when Firestore profi
   });
   assert.equal(verified.canEnterWorkspace, true);
   assert.equal(verified.liveStatus, 'authenticated_active');
-});
-
-test('14. Demo Preview is strictly blocked while authReady is false and only opens when authReady && !firebaseUser', () => {
-  // Even if demoPreviewEnabled is true, while authReady is false, app MUST stay in loading state
-  const stillBooting = resolveWorkspaceAccess({
-    demoPreviewEnabled: true,
-    authReady: false,
-    firebaseUser: null,
-    profileResult: null,
-    authError: null,
-  });
-  assert.equal(stillBooting.canEnterWorkspace, false);
-  assert.equal(stillBooting.mode, 'live');
-  assert.equal(stillBooting.liveStatus, 'loading');
-
-  // Once authReady is true and firebaseUser is null, Demo Preview is permitted
-  const demoAllowed = resolveWorkspaceAccess({
-    demoPreviewEnabled: true,
-    authReady: true,
-    firebaseUser: null,
-    profileResult: null,
-    authError: null,
-  });
-  assert.equal(demoAllowed.canEnterWorkspace, true);
-  assert.equal(demoAllowed.mode, 'demo_preview');
-  assert.equal(demoAllowed.liveStatus, 'unauthenticated');
 });
 
 test('15. Session revalidation permits ACTIVE accounts and blocks INACTIVE or SUSPENDED accounts', async () => {
@@ -602,7 +493,6 @@ test('15. Session revalidation permits ACTIVE accounts and blocks INACTIVE or SU
   assert.equal(activeOutcome.authError, null);
 
   const activeDecision = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: activeOutcome.user,
     profileResult: activeOutcome.profileResult,
@@ -624,7 +514,6 @@ test('15. Session revalidation permits ACTIVE accounts and blocks INACTIVE or SU
   });
   assert.equal(inactiveOutcome.ok, false);
   const inactiveDecision = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: inactiveOutcome.user,
     profileResult: inactiveOutcome.profileResult,
@@ -646,7 +535,6 @@ test('15. Session revalidation permits ACTIVE accounts and blocks INACTIVE or SU
   });
   assert.equal(suspendedOutcome.ok, false);
   const suspendedDecision = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: suspendedOutcome.user,
     profileResult: suspendedOutcome.profileResult,
@@ -670,7 +558,6 @@ test('16. Session revalidation fails closed on Firestore fetch errors and Auth d
   assert.ok(firestoreFailOutcome.authError);
 
   const firestoreFailDecision = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: firestoreFailOutcome.user,
     profileResult: firestoreFailOutcome.profileResult,
@@ -707,7 +594,6 @@ test('16. Session revalidation fails closed on Firestore fetch errors and Auth d
   assert.equal(reloadNetFail.ok, false);
   assert.equal(reloadNetFail.requiresSignOut, false);
   const reloadDecision = resolveWorkspaceAccess({
-    demoPreviewEnabled: false,
     authReady: true,
     firebaseUser: reloadNetFail.user,
     profileResult: reloadNetFail.profileResult,
@@ -728,7 +614,6 @@ test('17. Stale session revalidation cannot overwrite a newer user and Demo Prev
 
   // Demo Preview remains strictly unavailable whenever a Firebase user is present (even if revalidation fails)
   const deniedWithDemoFlag = resolveWorkspaceAccess({
-    demoPreviewEnabled: true,
     authReady: true,
     firebaseUser: SAMPLE_FIREBASE_USER,
     profileResult: null,

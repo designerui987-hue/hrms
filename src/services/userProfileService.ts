@@ -325,62 +325,6 @@ function isValidCursorDisplayNameValue(
   return false;
 }
 
-function isValidDocumentSnapshotCursor(
-  snapshot: unknown,
-  expectedUid: string,
-  expectedDb?: Firestore
-): boolean {
-  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) {
-    return false;
-  }
-  if (expectedDb && !(snapshot instanceof DocumentSnapshot)) {
-    return false;
-  }
-  const candidate = snapshot as {
-    id?: unknown;
-    exists?: unknown;
-    data?: unknown;
-    ref?: unknown;
-  };
-  const hasValidExists = expectedDb
-    ? typeof candidate.exists === 'function'
-    : typeof candidate.exists === 'function' || candidate.exists === true;
-
-  if (
-    typeof candidate.id !== 'string' ||
-    candidate.id !== expectedUid ||
-    !hasValidExists ||
-    typeof candidate.data !== 'function'
-  ) {
-    return false;
-  }
-
-  const ref = candidate.ref as
-    | {
-        id?: unknown;
-        path?: unknown;
-        parent?: { id?: unknown } | null;
-        firestore?: unknown;
-      }
-    | undefined;
-  if (!ref || typeof ref !== 'object') {
-    return false;
-  }
-  if (ref.id !== expectedUid || ref.path !== `users/${expectedUid}`) {
-    return false;
-  }
-  if (!ref.parent || typeof ref.parent !== 'object' || ref.parent.id !== 'users') {
-    return false;
-  }
-  if (!ref.firestore || typeof ref.firestore !== 'object') {
-    return false;
-  }
-  if (expectedDb && ref.firestore !== expectedDb) {
-    return false;
-  }
-  return true;
-}
-
 export function validateUserProfilePageCursor(
   cursor: unknown,
   _expectedDb?: unknown
@@ -453,23 +397,12 @@ export function buildTenantUserProfilePage(
 
   let nextCursor: UserProfilePageCursor | null = null;
   if (hasMore && lastExamined) {
-    if (lastExamined.snapshot !== undefined) {
-      if (!isValidDocumentSnapshotCursor(lastExamined.snapshot, lastExamined.id)) {
-        throw new Error('Invalid Firestore DocumentSnapshot cursor encountered.');
-      }
-      nextCursor = {
-        uid: lastExamined.id,
-        snapshot: lastExamined.snapshot,
-        ...(isValidCursorDisplayNameValue(rawDisplayName) ? { displayName: rawDisplayName } : {}),
-      };
-    } else {
-      if (!isValidCursorDisplayNameValue(rawDisplayName)) {
-        throw new Error(
-          'Cannot construct scalar pagination cursor from non-scalar displayName ordering value.'
-        );
-      }
-      nextCursor = { displayName: rawDisplayName, uid: lastExamined.id };
+    if (!isValidCursorDisplayNameValue(rawDisplayName)) {
+      throw new Error(
+        'Cannot construct scalar pagination cursor from non-scalar displayName ordering value.'
+      );
     }
+    nextCursor = { displayName: rawDisplayName, uid: lastExamined.id };
   }
 
   return {

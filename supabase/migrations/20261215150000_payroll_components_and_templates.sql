@@ -62,12 +62,12 @@ alter table public.salary_structures
 drop trigger if exists trg_salary_components_updated_at on public.salary_components;
 create trigger trg_salary_components_updated_at
   before update on public.salary_components
-  for each row execute function public.set_updated_at();
+  for each row execute function private.set_updated_at();
 
 drop trigger if exists trg_salary_templates_updated_at on public.salary_structure_templates;
 create trigger trg_salary_templates_updated_at
   before update on public.salary_structure_templates
-  for each row execute function public.set_updated_at();
+  for each row execute function private.set_updated_at();
 
 -- 5. Enable strict tenant-isolated RLS
 alter table public.salary_components enable row level security;

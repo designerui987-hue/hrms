@@ -33,70 +33,38 @@ Deno.serve(async (req: Request) => {
     return errorResponse('runId is required.', 400);
   }
 
-  const { data: run, error: runErr } = await adminClient
-    .from('payroll_runs')
-    .select('*')
-    .eq('id', runId)
-    .eq('tenant_id', caller.tenantId)
-    .maybeSingle();
-
-  if (runErr || !run) {
-    return errorResponse('Payroll run not found.', 404);
-  }
-
-  if (run.stage !== 'REVIEWED') {
-    return errorResponse(
-      `Payroll run must be REVIEWED before locking (current: ${run.stage}).`,
-      409
-    );
-  }
-
-  const nowIso = new Date().toISOString();
-  const { data: updated, error: updateErr } = await adminClient
-    .from('payroll_runs')
-    .update({
-      stage: 'LOCKED',
-      locked_by_uid: caller.uid,
-      locked_at: nowIso,
-    })
-    .eq('id', run.id)
-    .eq('tenant_id', caller.tenantId)
-    .select('*')
-    .single();
-
-  if (updateErr || !updated) {
-    return errorResponse('Failed to lock payroll run.', 500);
-  }
-
-  await adminClient
-    .from('payslips')
-    .update({ stage: 'LOCKED', locked_at: nowIso })
-    .eq('run_id', run.id)
-    .eq('tenant_id', caller.tenantId);
-
-  await adminClient.from('payroll_approval_history').insert({
-    tenant_id: caller.tenantId,
-    run_id: run.id,
-    action: 'LOCKED',
-    actor_uid: caller.uid,
-    actor_email: caller.email,
-    actor_role: caller.role,
-    previous_stage: run.stage,
-    next_stage: 'LOCKED',
-    comment: 'Payroll run locked and payslips released',
+  const { data: updated, error: rpcErr } = await adminClient.rpc('rpc_lock_payroll_run', {
+    p_tenant_id: caller.tenantId,
+    p_run_id: runId,
+    p_actor_uid: caller.uid,
+    p_actor_role: caller.role,
   });
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'PAYROLL_LOCKED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'payroll_runs',
-    targetResourceId: run.id,
-    metadata: { periodCode: run.period_code, employeeCount: run.employee_count },
-  });
+  if (rpcErr || !updated) {
+    const msg = rpcErr?.message ?? 'Failed to lock payroll run.';
+    const status = /NOT_FOUND/i.test(msg) ? 404 : /INVALID_STAGE/i.test(msg) ? 409 : 500;
+    return errorResponse(msg, status);
+  }
 
-  return jsonResponse(mapPayrollRunRow(updated));
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'PAYROLL_LOCKED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'payroll_runs',
+      targetResourceId: runId,
+      metadata: {
+        periodCode: String((updated as Record<string, unknown>).period_code ?? ''),
+        employeeCount: Number((updated as Record<string, unknown>).employee_count ?? 0),
+      },
+    });
+  } catch (auditErr) {
+    console.error('[lockPayrollRun] audit write failed:', auditErr);
+    return errorResponse('Payroll locked, but required audit logging failed.', 500);
+  }
+
+  return jsonResponse(mapPayrollRunRow(updated as Record<string, unknown>));
 });

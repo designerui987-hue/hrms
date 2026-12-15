@@ -68,8 +68,8 @@ describe('TASK 07.5: Payroll Edge Functions, Excel Bulk Upload & 8-Role Screen M
       path.resolve(process.cwd(), 'supabase/functions/reviewPayrollRun/index.ts'),
       'utf8'
     );
-    assert.match(reviewSrc, /prepared_by_uid === caller\.uid/, 'Maker/Checker check missing');
-    assert.match(reviewSrc, /modifiedBy\.includes\(caller\.uid\)/, 'Modifier check missing');
+    assert.match(reviewSrc, /rpc_review_payroll_run/, 'Atomic review RPC missing');
+    assert.match(reviewSrc, /MAKER_CHECKER_VIOLATION/, 'Maker/Checker violation handling missing');
 
     const calcSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'supabase/functions/calculatePayrollRun/index.ts'),

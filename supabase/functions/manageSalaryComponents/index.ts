@@ -57,17 +57,22 @@ Deno.serve(async (req: Request) => {
 
     if (error || !updated) return errorResponse('Salary component not found.', 404);
 
-    await writeAuditLog(adminClient, {
-      tenantId: caller.tenantId,
-      eventType: 'SALARY_COMPONENT_STATUS_UPDATED',
-      outcome: 'SUCCESS',
-      actorUid: caller.uid,
-      actorRole: caller.role,
-      actorEmployeeId: caller.employeeId,
-      targetResourceType: 'salary_components',
-      targetResourceId: updated.component_id,
-      metadata: { code: updated.code, isActive },
-    });
+    try {
+      await writeAuditLog(adminClient, {
+        tenantId: caller.tenantId,
+        eventType: 'SALARY_COMPONENT_STATUS_UPDATED',
+        outcome: 'SUCCESS',
+        actorUid: caller.uid,
+        actorRole: caller.role,
+        actorEmployeeId: caller.employeeId,
+        targetResourceType: 'salary_components',
+        targetResourceId: updated.component_id,
+        metadata: { code: updated.code, isActive },
+      });
+    } catch (auditErr) {
+      console.error('[manageSalaryComponents] audit write failed:', auditErr);
+      return errorResponse('Component status updated, but required audit logging failed.', 500);
+    }
 
     return jsonResponse({ component: updated });
   }
@@ -138,17 +143,22 @@ Deno.serve(async (req: Request) => {
       return errorResponse(error?.message || 'Failed to save salary component.', 400);
     }
 
-    await writeAuditLog(adminClient, {
-      tenantId: caller.tenantId,
-      eventType: 'SALARY_COMPONENT_UPSERTED',
-      outcome: 'SUCCESS',
-      actorUid: caller.uid,
-      actorRole: caller.role,
-      actorEmployeeId: caller.employeeId,
-      targetResourceType: 'salary_components',
-      targetResourceId: saved.component_id,
-      metadata: { code, category, calculationType, defaultValue },
-    });
+    try {
+      await writeAuditLog(adminClient, {
+        tenantId: caller.tenantId,
+        eventType: 'SALARY_COMPONENT_UPSERTED',
+        outcome: 'SUCCESS',
+        actorUid: caller.uid,
+        actorRole: caller.role,
+        actorEmployeeId: caller.employeeId,
+        targetResourceType: 'salary_components',
+        targetResourceId: saved.component_id,
+        metadata: { code, category, calculationType, defaultValue },
+      });
+    } catch (auditErr) {
+      console.error('[manageSalaryComponents] audit write failed:', auditErr);
+      return errorResponse('Salary component saved, but required audit logging failed.', 500);
+    }
 
     return jsonResponse({ component: saved });
   }

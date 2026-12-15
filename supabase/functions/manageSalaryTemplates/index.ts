@@ -112,17 +112,22 @@ Deno.serve(async (req: Request) => {
 
     if (error || !updated) return errorResponse('Salary structure template not found.', 404);
 
-    await writeAuditLog(adminClient, {
-      tenantId: caller.tenantId,
-      eventType: 'SALARY_TEMPLATE_STATUS_UPDATED',
-      outcome: 'SUCCESS',
-      actorUid: caller.uid,
-      actorRole: caller.role,
-      actorEmployeeId: caller.employeeId,
-      targetResourceType: 'salary_structure_templates',
-      targetResourceId: updated.template_id,
-      metadata: { code: updated.code, isActive },
-    });
+    try {
+      await writeAuditLog(adminClient, {
+        tenantId: caller.tenantId,
+        eventType: 'SALARY_TEMPLATE_STATUS_UPDATED',
+        outcome: 'SUCCESS',
+        actorUid: caller.uid,
+        actorRole: caller.role,
+        actorEmployeeId: caller.employeeId,
+        targetResourceType: 'salary_structure_templates',
+        targetResourceId: updated.template_id,
+        metadata: { code: updated.code, isActive },
+      });
+    } catch (auditErr) {
+      console.error('[manageSalaryTemplates] audit write failed:', auditErr);
+      return errorResponse('Template status updated, but required audit logging failed.', 500);
+    }
 
     return jsonResponse({ template: updated });
   }
@@ -184,17 +189,22 @@ Deno.serve(async (req: Request) => {
       return errorResponse(error?.message || 'Failed to save salary structure template.', 400);
     }
 
-    await writeAuditLog(adminClient, {
-      tenantId: caller.tenantId,
-      eventType: 'SALARY_TEMPLATE_UPSERTED',
-      outcome: 'SUCCESS',
-      actorUid: caller.uid,
-      actorRole: caller.role,
-      actorEmployeeId: caller.employeeId,
-      targetResourceType: 'salary_structure_templates',
-      targetResourceId: saved.template_id,
-      metadata: { code, totalEarnings, totalDeductions, estimatedNet },
-    });
+    try {
+      await writeAuditLog(adminClient, {
+        tenantId: caller.tenantId,
+        eventType: 'SALARY_TEMPLATE_UPSERTED',
+        outcome: 'SUCCESS',
+        actorUid: caller.uid,
+        actorRole: caller.role,
+        actorEmployeeId: caller.employeeId,
+        targetResourceType: 'salary_structure_templates',
+        targetResourceId: saved.template_id,
+        metadata: { code, totalEarnings, totalDeductions, estimatedNet },
+      });
+    } catch (auditErr) {
+      console.error('[manageSalaryTemplates] audit write failed:', auditErr);
+      return errorResponse('Salary template saved, but required audit logging failed.', 500);
+    }
 
     return jsonResponse({ template: saved });
   }

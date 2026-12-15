@@ -33,70 +33,37 @@ Deno.serve(async (req: Request) => {
     return errorResponse('runId is required.', 400);
   }
 
-  const { data: run, error: runErr } = await adminClient
-    .from('payroll_runs')
-    .select('*')
-    .eq('id', runId)
-    .eq('tenant_id', caller.tenantId)
-    .maybeSingle();
-
-  if (runErr || !run) {
-    return errorResponse('Payroll run not found.', 404);
-  }
-
-  if (run.stage !== 'LOCKED') {
-    return errorResponse(
-      `Payroll run must be LOCKED before exporting (current: ${run.stage}).`,
-      409
-    );
-  }
-
-  const nowIso = new Date().toISOString();
-  const { data: updated, error: updateErr } = await adminClient
-    .from('payroll_runs')
-    .update({
-      stage: 'EXPORTED',
-      exported_by_uid: caller.uid,
-      exported_at: nowIso,
-    })
-    .eq('id', run.id)
-    .eq('tenant_id', caller.tenantId)
-    .select('*')
-    .single();
-
-  if (updateErr || !updated) {
-    return errorResponse('Failed to mark payroll run exported.', 500);
-  }
-
-  await adminClient
-    .from('payslips')
-    .update({ stage: 'EXPORTED' })
-    .eq('run_id', run.id)
-    .eq('tenant_id', caller.tenantId);
-
-  await adminClient.from('payroll_approval_history').insert({
-    tenant_id: caller.tenantId,
-    run_id: run.id,
-    action: 'EXPORTED',
-    actor_uid: caller.uid,
-    actor_email: caller.email,
-    actor_role: caller.role,
-    previous_stage: run.stage,
-    next_stage: 'EXPORTED',
-    comment: 'Payroll run exported',
+  const { data: updated, error: rpcErr } = await adminClient.rpc('rpc_export_payroll_run', {
+    p_tenant_id: caller.tenantId,
+    p_run_id: runId,
+    p_actor_uid: caller.uid,
+    p_actor_role: caller.role,
   });
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'PAYROLL_EXPORTED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'payroll_runs',
-    targetResourceId: run.id,
-    metadata: { periodCode: run.period_code },
-  });
+  if (rpcErr || !updated) {
+    const msg = rpcErr?.message ?? 'Failed to mark payroll run exported.';
+    const status = /NOT_FOUND/i.test(msg) ? 404 : /INVALID_STAGE/i.test(msg) ? 409 : 500;
+    return errorResponse(msg, status);
+  }
 
-  return jsonResponse(mapPayrollRunRow(updated));
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'PAYROLL_EXPORTED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'payroll_runs',
+      targetResourceId: runId,
+      metadata: {
+        periodCode: String((updated as Record<string, unknown>).period_code ?? ''),
+      },
+    });
+  } catch (auditErr) {
+    console.error('[exportPayrollRun] audit write failed:', auditErr);
+    return errorResponse('Payroll exported, but required audit logging failed.', 500);
+  }
+
+  return jsonResponse(mapPayrollRunRow(updated as Record<string, unknown>));
 });

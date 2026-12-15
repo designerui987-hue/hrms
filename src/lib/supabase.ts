@@ -47,21 +47,34 @@ export async function invokeSupabaseFunction<TReq, TRes>(
   });
 
   if (error) {
-    const status =
-      typeof (error as { context?: { status?: number } }).context?.status === 'number'
-        ? (error as { context: { status: number } }).context.status
-        : 0;
+    const ctx = (error as { context?: Response }).context;
+    const status = typeof ctx?.status === 'number' ? ctx.status : 0;
+    let message = error.message || `Supabase Edge Function (${functionName}) failed.`;
+    if (ctx && typeof ctx.json === 'function') {
+      try {
+        const parsed = (await ctx.json()) as { error?: unknown; message?: unknown };
+        if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+          message = parsed.error.trim();
+        } else if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+          message = parsed.message.trim();
+        }
+      } catch {
+        // ignore non-JSON error body
+      }
+    }
     const code =
-      status === 404
-        ? 'functions/not-found'
-        : status === 401
-          ? 'functions/unauthenticated'
-          : status === 403
-            ? 'functions/permission-denied'
-            : 'functions/unavailable';
-    throw Object.assign(new Error(error.message || `Supabase Edge Function (${functionName}) failed.`), {
-      code,
-    });
+      status === 400
+        ? 'functions/invalid-argument'
+        : status === 409
+          ? 'functions/already-exists'
+          : status === 404
+            ? 'functions/not-found'
+            : status === 401
+              ? 'functions/unauthenticated'
+              : status === 403
+                ? 'functions/permission-denied'
+                : 'functions/unavailable';
+    throw Object.assign(new Error(message), { code });
   }
 
   return data as TRes;

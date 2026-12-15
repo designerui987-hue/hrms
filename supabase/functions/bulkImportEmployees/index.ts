@@ -41,17 +41,21 @@ Deno.serve(async (req: Request) => {
   const { caller, adminClient } = verified;
 
   if (!isHrOrAdmin(caller.role)) {
-    await writeAuditLog(adminClient, {
-      tenantId: caller.tenantId,
-      eventType: 'EMPLOYEE_BULK_IMPORT_DENIED',
-      outcome: 'DENIED',
-      actorUid: caller.uid,
-      actorRole: caller.role,
-      actorEmployeeId: caller.employeeId,
-      targetResourceType: 'employee_import_batches',
-      targetResourceId: 'unauthorized',
-      metadata: { reason: 'Insufficient role for bulk import' },
-    });
+    try {
+      await writeAuditLog(adminClient, {
+        tenantId: caller.tenantId,
+        eventType: 'EMPLOYEE_BULK_IMPORT_DENIED',
+        outcome: 'DENIED',
+        actorUid: caller.uid,
+        actorRole: caller.role,
+        actorEmployeeId: caller.employeeId,
+        targetResourceType: 'employee_import_batches',
+        targetResourceId: 'unauthorized',
+        metadata: { reason: 'Insufficient role for bulk import' },
+      });
+    } catch (auditErr) {
+      console.error('[bulkImportEmployees] denied audit write failed:', auditErr);
+    }
     return errorResponse('Only HR Admins or Tenant Owners/Admins can bulk import employees.', 403);
   }
 
@@ -64,17 +68,21 @@ Deno.serve(async (req: Request) => {
 
   // Never trust client-supplied tenantId
   if (body.tenantId && String(body.tenantId).trim() !== caller.tenantId) {
-    await writeAuditLog(adminClient, {
-      tenantId: caller.tenantId,
-      eventType: 'EMPLOYEE_BULK_IMPORT_CROSS_TENANT_BLOCKED',
-      outcome: 'DENIED',
-      actorUid: caller.uid,
-      actorRole: caller.role,
-      actorEmployeeId: caller.employeeId,
-      targetResourceType: 'employee_import_batches',
-      targetResourceId: 'cross_tenant_attempt',
-      metadata: { attemptedTenant: String(body.tenantId).slice(0, 64) },
-    });
+    try {
+      await writeAuditLog(adminClient, {
+        tenantId: caller.tenantId,
+        eventType: 'EMPLOYEE_BULK_IMPORT_CROSS_TENANT_BLOCKED',
+        outcome: 'DENIED',
+        actorUid: caller.uid,
+        actorRole: caller.role,
+        actorEmployeeId: caller.employeeId,
+        targetResourceType: 'employee_import_batches',
+        targetResourceId: 'cross_tenant_attempt',
+        metadata: { attemptedTenant: String(body.tenantId).slice(0, 64) },
+      });
+    } catch (auditErr) {
+      console.error('[bulkImportEmployees] cross-tenant audit write failed:', auditErr);
+    }
     return errorResponse('Cross-tenant employee bulk import is prohibited.', 403);
   }
 
@@ -92,22 +100,26 @@ Deno.serve(async (req: Request) => {
   }
 
   // Idempotency check: prevent duplicate batch commit for the same file checksum
-  const { data: existingBatch } = await adminClient
+  const { data: existingBatch, error: batchCheckErr } = await adminClient
     .from('employee_import_batches')
-    .select('id, status, success_count, failed_count, total_rows, created_at')
+    .select('id, status, success_count, failed_count, total_rows')
     .eq('tenant_id', caller.tenantId)
-    .eq('file_checksum', fileChecksum)
+    .eq('idempotency_key', fileChecksum)
     .maybeSingle();
+
+  if (batchCheckErr) {
+    return errorResponse('Failed to verify import batch idempotency.', 500);
+  }
 
   if (existingBatch) {
     return jsonResponse({
       batchId: existingBatch.id,
       duplicateBatch: true,
-      status: existingBatch.status,
+      status: existingBatch.status ?? 'COMPLETED',
       totalRows: existingBatch.total_rows,
       successCount: existingBatch.success_count,
       failedCount: existingBatch.failed_count,
-      results: [],
+      rowErrors: [],
       message: 'This file checksum was already imported for your tenant. Duplicate batch prevented.',
     });
   }
@@ -129,7 +141,6 @@ Deno.serve(async (req: Request) => {
     (existingEmployees ?? []).map((e) => String(e.work_email).trim().toLowerCase())
   );
 
-  // Also allow manager references that are being created in the same batch
   const batchCodes = new Set<string>(
     rawRows
       .map((r) => String(r.employeeCode ?? '').trim().toUpperCase())
@@ -143,7 +154,6 @@ Deno.serve(async (req: Request) => {
 
   for (const row of rawRows) {
     const rowNumber = Number(row.rowNumber ?? 0);
-    // Reject disallowed sensitive keys if passed
     const forbiddenKey = Object.keys(row).find((k) => DISALLOWED_SENSITIVE_FIELDS.test(k));
     if (forbiddenKey) {
       rowErrors.push({
@@ -217,7 +227,7 @@ Deno.serve(async (req: Request) => {
           rowNumber,
           employeeCode,
           workEmail,
-          error: `Manager employeeCode "${managerCode}" does not exist in tenant or batch.`,
+          error: `Manager "${managerCode}" does not exist in tenant or batch.`,
         });
         continue;
       }
@@ -226,7 +236,6 @@ Deno.serve(async (req: Request) => {
     seenBatchCodes.add(employeeCode);
     seenBatchEmails.add(workEmail);
     validInserts.push({
-      tenant_id: caller.tenantId,
       employee_id: employeeCode,
       first_name: firstName.slice(0, 80),
       last_name: lastName.slice(0, 80),
@@ -242,60 +251,59 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  let insertedCount = 0;
-  if (validInserts.length > 0) {
-    const { error: insertErr } = await adminClient.from('employees').insert(validInserts);
-    if (insertErr) {
-      return errorResponse(`Batch insert failed: ${insertErr.message}`, 409);
-    }
-    insertedCount = validInserts.length;
-  }
-
-  const batchStatus =
-    rowErrors.length === 0 ? 'COMPLETED' : insertedCount > 0 ? 'PARTIAL' : 'FAILED';
-
-  const { data: batchRow } = await adminClient
-    .from('employee_import_batches')
-    .insert({
-      tenant_id: caller.tenantId,
-      uploaded_by_uid: caller.uid,
-      uploaded_by_email: caller.email,
-      file_name: fileName,
-      file_checksum: fileChecksum,
-      total_rows: rawRows.length,
-      success_count: insertedCount,
-      failed_count: rowErrors.length,
-      status: batchStatus,
-      error_summary: rowErrors.slice(0, 100),
-    })
-    .select('id')
-    .single();
-
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'EMPLOYEE_BULK_IMPORTED',
-    outcome: insertedCount > 0 ? 'SUCCESS' : 'FAILED',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'employee_import_batches',
-    targetResourceId: batchRow?.id ?? 'batch',
-    metadata: {
-      fileName,
-      totalRows: rawRows.length,
-      successCount: insertedCount,
-      failedCount: rowErrors.length,
-      status: batchStatus,
-    },
+  const { data: rpcResult, error: rpcErr } = await adminClient.rpc('rpc_commit_employee_bulk_import', {
+    p_tenant_id: caller.tenantId,
+    p_actor_uid: caller.uid,
+    p_file_name: fileName,
+    p_idempotency_key: fileChecksum,
+    p_total_rows: rawRows.length,
+    p_failed_count: rowErrors.length,
+    p_row_errors: rowErrors.slice(0, 100),
+    p_employees: validInserts,
   });
 
+  if (rpcErr || !rpcResult) {
+    return errorResponse(rpcErr?.message || 'Atomic bulk import transaction failed.', 409);
+  }
+
+  const resultObj = rpcResult as Record<string, unknown>;
+  const successCount = Number(resultObj.successCount ?? 0);
+  const status = String(resultObj.status ?? 'COMPLETED');
+
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'EMPLOYEE_BULK_IMPORTED',
+      outcome: successCount > 0 ? 'SUCCESS' : 'FAILED',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'employee_import_batches',
+      targetResourceId: String(resultObj.batchId ?? 'batch'),
+      metadata: {
+        fileName,
+        totalRows: rawRows.length,
+        successCount,
+        failedCount: rowErrors.length,
+        status,
+        duplicateBatch: Boolean(resultObj.duplicateBatch),
+      },
+    });
+  } catch (auditErr) {
+    console.error('[bulkImportEmployees] audit write failed:', auditErr);
+    return errorResponse('Employee bulk import committed, but required audit logging failed.', 500);
+  }
+
   return jsonResponse({
-    batchId: batchRow?.id ?? null,
-    duplicateBatch: false,
-    status: batchStatus,
+    batchId: resultObj.batchId ?? null,
+    duplicateBatch: Boolean(resultObj.duplicateBatch),
+    status,
     totalRows: rawRows.length,
-    successCount: insertedCount,
+    successCount,
     failedCount: rowErrors.length,
     rowErrors,
+    message: resultObj.duplicateBatch
+      ? 'This file checksum was already imported for your tenant. Duplicate batch prevented.'
+      : undefined,
   });
 });

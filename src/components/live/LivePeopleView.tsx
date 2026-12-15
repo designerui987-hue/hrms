@@ -61,13 +61,14 @@ import { EmptyState, PageHeader, SlideOverDrawer, StatusLabel } from '../ui';
 import { LiveAuditLogsView } from './LiveAuditLogsView';
 import { InvitationManagementPanel } from './InvitationManagementPanel';
 import { LiveEmployeeDirectoryPanel } from './LiveEmployeeDirectoryPanel';
+import { EmployeeBulkImportPanel } from './EmployeeBulkImportPanel';
 
 interface LivePeopleViewProps {
   userProfile: UserProfile;
   onNavigate?: (module: WorkspaceModule) => void;
 }
 
-type LivePeopleTab = 'directory' | 'provision' | 'invitations' | 'auditLogs' | 'security';
+type LivePeopleTab = 'directory' | 'provision' | 'bulkImport' | 'invitations' | 'auditLogs' | 'security';
 
 function accessStatusMeta(status: UserAccountStatus) {
   if (status === 'ACTIVE') return { tone: 'ok' as const, label: 'ACTIVE' };
@@ -534,6 +535,21 @@ export function LivePeopleView({ userProfile, onNavigate }: LivePeopleViewProps)
         {canProvisionAccounts && (
           <button
             type="button"
+            onClick={() => setActiveTab('bulkImport')}
+            className={`h-[40px] px-4 text-[13.5px] font-medium inline-flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+              effectiveTab === 'bulkImport'
+                ? 'border-[#2b8bf2] text-[#14161c]'
+                : 'border-transparent text-[#7b7f8a] hover:text-[#14161c]'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>Bulk Import (.xlsx)</span>
+          </button>
+        )}
+
+        {canProvisionAccounts && (
+          <button
+            type="button"
             onClick={() => setActiveTab('invitations')}
             className={`h-[40px] px-4 text-[13.5px] font-medium inline-flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
               effectiveTab === 'invitations'
@@ -578,6 +594,11 @@ export function LivePeopleView({ userProfile, onNavigate }: LivePeopleViewProps)
       {/* Tab 1: Trusted Account Provisioning (reuses existing Cloud Function flow) */}
       {effectiveTab === 'provision' && canProvisionAccounts && (
         <HrAccountManagementPanel callerProfile={userProfile} />
+      )}
+
+      {/* Tab 1a: Employee Excel Bulk Upload */}
+      {effectiveTab === 'bulkImport' && canProvisionAccounts && (
+        <EmployeeBulkImportPanel />
       )}
 
       {/* Tab 1b: Employee Invitations & Activation Lifecycle */}

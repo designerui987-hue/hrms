@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
+  AlertTriangle,
   Calculator,
   Check,
   CloudOff,
@@ -58,7 +60,7 @@ interface LivePayrollViewProps {
   userProfile: UserProfile;
 }
 
-type PayrollTab = 'runs' | 'compensation' | 'payslips';
+type PayrollTab = 'runs' | 'compensation' | 'payslips' | 'reports';
 
 function stageBadge(stage: PayrollRunStage): {
   tone: 'ok' | 'warn' | 'accent' | 'muted';
@@ -453,6 +455,17 @@ export function LivePayrollView({ userProfile }: LivePayrollViewProps) {
         </Card>
       )}
 
+      {/* Statutory Calculation Restriction Notice */}
+      <div className="border border-[#fde68a] bg-[#fffbeb] px-4 py-3 text-[12.5px] text-[#92400e] flex items-start gap-2.5">
+        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#d97706]" />
+        <div>
+          <strong>Statutory Configuration Pending:</strong> Payroll calculations currently use
+          explicitly configured earnings and fixed deductions only. Statutory rules (PF, ESIC,
+          Professional Tax, TDS) are intentionally disabled pending an approved financial and
+          legal specification.
+        </div>
+      </div>
+
       {/* KPI Strip (Org KPIs only for payroll.view_all) */}
       {loading && !error ? (
         <SkeletonKpiStrip count={4} />
@@ -497,6 +510,7 @@ export function LivePayrollView({ userProfile }: LivePayrollViewProps) {
             ...(canViewAllPayroll ? [{ value: 'runs' as const, label: `Payroll Runs (${runs.length})` }] : []),
             ...(canViewComp ? [{ value: 'compensation' as const, label: `Salary Structures (${structures.length})` }] : []),
             { value: 'payslips' as const, label: `My Payslips (${payslips.length})` },
+            ...(canViewAllPayroll ? [{ value: 'reports' as const, label: 'Reports & Export' }] : []),
           ]}
         />
       </div>
@@ -748,6 +762,90 @@ export function LivePayrollView({ userProfile }: LivePayrollViewProps) {
                   </div>
                 </Card>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB: Reports & Export */}
+      {tab === 'reports' && canViewAllPayroll && (
+        <div className="space-y-4">
+          <SectionHeader
+            title="Payroll Reports & Export"
+            badge="Authorized Roles Only"
+            subtitle="Monthly summary, earnings & deductions breakdown, and approval history"
+            actions={
+              runs.length > 0 ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    const wb = XLSX.utils.book_new();
+                    const summaryRows = runs.map((r) => ({
+                      Period: r.periodCode,
+                      StartDate: r.periodStart,
+                      EndDate: r.periodEnd,
+                      Stage: r.stage,
+                      EligibleEmployees: r.employeeCount,
+                      IneligibleEmployees: r.ineligibleCount,
+                      TotalGrossINR: r.totalGross,
+                      TotalFixedDeductionsINR: r.totalDeductions,
+                      TotalNetPayINR: r.totalNet,
+                      StatutoryNote: 'Pending approved financial/legal spec',
+                      PreparedBy: r.preparedByUid,
+                      ApprovedBy: r.approvedByUid ?? '',
+                      RejectedBy: r.rejectedByUid ?? '',
+                      LockedAt: r.lockedAt ?? '',
+                    }));
+                    const ws = XLSX.utils.json_to_sheet(summaryRows);
+                    XLSX.utils.book_append_sheet(wb, ws, 'Monthly_Payroll_Summary');
+                    XLSX.writeFile(wb, 'VetanOS_Payroll_Summary_Report.xlsx');
+                  }}
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export Summary (.xlsx)</span>
+                </Button>
+              ) : undefined
+            }
+          />
+          {runs.length === 0 ? (
+            <EmptyState
+              icon={<IndianRupee className="w-5 h-5" />}
+              message="No payroll runs available for reporting yet."
+              description="Prepare and calculate a payroll run to generate monthly summaries."
+            />
+          ) : (
+            <div className="border border-[#e6e7ea] overflow-x-auto">
+              <table className="w-full border-collapse text-left min-w-[760px]">
+                <thead>
+                  <tr className="border-b border-[#e6e7ea] bg-[#fafbfc] text-[12px] font-medium text-[#7b7f8a]">
+                    <th className="py-3 px-4">Period</th>
+                    <th className="py-3 px-4">Stage</th>
+                    <th className="py-3 px-4 text-right">Eligible</th>
+                    <th className="py-3 px-4 text-right">Ineligible</th>
+                    <th className="py-3 px-4 text-right">Gross</th>
+                    <th className="py-3 px-4 text-right">Fixed Deductions</th>
+                    <th className="py-3 px-4 text-right">Net Pay</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#e6e7ea] text-[13px]">
+                  {runs.map((r) => (
+                    <tr key={`rep-${r.runId}`}>
+                      <td className="py-3 px-4 font-medium tabular-nums text-[#14161c]">{r.periodCode}</td>
+                      <td className="py-3 px-4 text-[#5c606b]">{r.stage}</td>
+                      <td className="py-3 px-4 text-right tabular-nums">{r.employeeCount}</td>
+                      <td className="py-3 px-4 text-right tabular-nums">{r.ineligibleCount}</td>
+                      <td className="py-3 px-4 text-right tabular-nums">{formatPayrollInr(r.totalGross)}</td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#dc2626]">
+                        {formatPayrollInr(r.totalDeductions)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-semibold tabular-nums text-[#14161c]">
+                        {formatPayrollInr(r.totalNet)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>

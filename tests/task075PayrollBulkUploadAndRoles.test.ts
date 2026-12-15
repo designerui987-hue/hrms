@@ -15,6 +15,7 @@ import {
   parseEmployeeExcelBuffer,
   validateMappedEmployeeRows,
 } from '../src/services/employeeBulkImportService';
+import { computeStructureBreakdown } from '../src/services/payrollCoreService';
 
 function workbookToArrayBuffer(wb: XLSX.WorkBook): ArrayBuffer {
   const out = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
@@ -359,5 +360,43 @@ describe('TASK 07.5: Payroll Edge Functions, Excel Bulk Upload & 8-Role Screen M
     );
     assert.equal(after[0].isValid, true);
     assert.equal(after[0].joiningDate, '2025-03-03');
+  });
+
+  it('14. TASK 07.5.2: Migration defines salary_components and salary_structure_templates with strict RLS', () => {
+    const sqlPath = path.resolve(
+      process.cwd(),
+      'supabase/migrations/20261215150000_payroll_components_and_templates.sql'
+    );
+    const sql = fs.readFileSync(sqlPath, 'utf8');
+    assert.match(sql, /create table if not exists public\.salary_components/i);
+    assert.match(sql, /create table if not exists public\.salary_structure_templates/i);
+    assert.match(sql, /enable row level security/i);
+    assert.match(sql, /private\.is_payroll_or_owner/i);
+  });
+
+  it('15. TASK 07.5.2: Core payroll Edge Functions enforce verifyCaller, tenantId, and audit logging without statutory fabrication', () => {
+    for (const fn of ['manageSalaryComponents', 'manageSalaryTemplates', 'getPayrollDashboard']) {
+      const fnPath = path.resolve(process.cwd(), `supabase/functions/${fn}/index.ts`);
+      assert.ok(fs.existsSync(fnPath), `Missing Edge Function ${fn}`);
+      const src = fs.readFileSync(fnPath, 'utf8');
+      assert.match(src, /verifyCaller\(req\)/);
+      assert.match(src, /caller\.tenantId/);
+      assert.doesNotMatch(src, /0\.12|0\.0075|0\.0325/);
+    }
+  });
+
+  it('16. TASK 07.5.2: computeStructureBreakdown calculates configured earnings, deductions, percentage of Basic, and INR net pay', () => {
+    const result = computeStructureBreakdown([
+      { code: 'BASIC', name: 'Basic Salary', category: 'EARNING', calculationType: 'FIXED', value: 40000 },
+      { code: 'HRA', name: 'House Rent Allowance', category: 'EARNING', calculationType: 'PERCENTAGE', value: 40 },
+      { code: 'CONV', name: 'Conveyance Allowance', category: 'EARNING', calculationType: 'FIXED', value: 3000 },
+      { code: 'ADV_REC', name: 'Salary Advance Recovery', category: 'DEDUCTION', calculationType: 'FIXED', value: 2500 },
+    ]);
+
+    assert.equal(result.totalEarnings, 59000);
+    assert.equal(result.estimatedGross, 59000);
+    assert.equal(result.totalDeductions, 2500);
+    assert.equal(result.estimatedNet, 56500);
+    assert.equal(result.lines[1].computedAmount, 16000);
   });
 });

@@ -16,7 +16,13 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useRbac } from '../../hooks/useRbac';
+import {
+  PayrollDashboardSummary,
+  callGetPayrollDashboard,
+  openPrintablePayslipPdf,
+} from '../../services/payrollCoreService';
+import { PayrollComponentsPanel } from './PayrollComponentsPanel';
+import { PayrollTemplatesPanel } from './PayrollTemplatesPanel';
 import { callListEmployees, type EmployeeDirectoryDto } from '../../services/employeeMasterService';
 import {
   LivePayrollBackendError,
@@ -60,7 +66,15 @@ interface LivePayrollViewProps {
   userProfile: UserProfile;
 }
 
-type PayrollTab = 'runs' | 'compensation' | 'payslips' | 'reports';
+import { useRbac } from '../../hooks/useRbac';
+type PayrollTab =
+  | 'runs'
+  | 'components'
+  | 'structures'
+  | 'compensation'
+  | 'review'
+  | 'payslips'
+  | 'reports';
 
 function stageBadge(stage: PayrollRunStage): {
   tone: 'ok' | 'warn' | 'accent' | 'muted';
@@ -99,6 +113,8 @@ export function LivePayrollView({ userProfile }: LivePayrollViewProps) {
 
   const [tab, setTab] = useState<PayrollTab>(() => (canViewAllPayroll ? 'runs' : 'payslips'));
   const [runs, setRuns] = useState<PayrollRunDoc[]>([]);
+  const [dashboardSummary, setDashboardSummary] = useState<PayrollDashboardSummary | null>(null);
+  const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [structures, setStructures] = useState<SalaryStructureDoc[]>([]);
   const [compScope, setCompScope] = useState<PayrollCompensationScope>('self');
   const [payslips, setPayslips] = useState<PayslipDoc[]>([]);
@@ -163,6 +179,12 @@ export function LivePayrollView({ userProfile }: LivePayrollViewProps) {
       setRuns(runsRes.runs);
       setStructures(compRes.structures);
       setCompScope(compRes.scope);
+
+      if (canViewAllPayroll) {
+        void callGetPayrollDashboard()
+          .then((summary) => setDashboardSummary(summary))
+          .catch(() => setDashboardSummary(null));
+      }
 
       if (canViewAllPayroll || canViewComp) {
         try {
@@ -507,8 +529,11 @@ export function LivePayrollView({ userProfile }: LivePayrollViewProps) {
           value={tab}
           onChange={setTab}
           options={[
-            ...(canViewAllPayroll ? [{ value: 'runs' as const, label: `Payroll Runs (${runs.length})` }] : []),
-            ...(canViewComp ? [{ value: 'compensation' as const, label: `Salary Structures (${structures.length})` }] : []),
+            ...(canViewAllPayroll ? [{ value: 'runs' as const, label: `Dashboard & Runs (${runs.length})` }] : []),
+            ...(canViewComp ? [{ value: 'components' as const, label: 'Salary Components' }] : []),
+            ...(canViewComp ? [{ value: 'structures' as const, label: 'Salary Structures' }] : []),
+            ...(canViewComp ? [{ value: 'compensation' as const, label: `Assignments (${structures.length})` }] : []),
+            ...(canApprove || canReview ? [{ value: 'review' as const, label: `Review Queue (${pendingReviewCount})` }] : []),
             { value: 'payslips' as const, label: `My Payslips (${payslips.length})` },
             ...(canViewAllPayroll ? [{ value: 'reports' as const, label: 'Reports & Export' }] : []),
           ]}
@@ -518,6 +543,46 @@ export function LivePayrollView({ userProfile }: LivePayrollViewProps) {
       {/* TAB: Payroll Runs */}
       {tab === 'runs' && canViewAllPayroll && (
         <div className="space-y-4">
+          {dashboardSummary && dashboardSummary.exceptionsCount > 0 && (
+            <div className="border border-[#f5c2c7] bg-[#fff5f5] p-3.5 text-[12.5px] text-[#991b1b] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <strong>{dashboardSummary.exceptionsCount} Payroll Exception(s):</strong>{' '}
+                Active employees missing salary structure assignments (
+                {dashboardSummary.exceptions
+                  .slice(0, 3)
+                  .map((e) => e.employeeId)
+                  .join(', ')}
+                {dashboardSummary.exceptions.length > 3 ? '...' : ''}).
+              </div>
+              {canManageComp && (
+                <Button variant="secondary" size="sm" onClick={() => setTab('compensation')}>
+                  Resolve Assignments
+                </Button>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[12.5px] text-[#7b7f8a]">
+              {dashboardSummary
+                ? `Active Employees: ${dashboardSummary.totalActiveEmployees} · Eligible: ${dashboardSummary.eligibleEmployeesCount} · Drafts: ${dashboardSummary.draftRunsCount}`
+                : 'Filter payroll runs by stage'}
+            </div>
+            <select
+              aria-label="Filter payroll runs by stage"
+              value={stageFilter}
+              onChange={(e) => setStageFilter(e.target.value)}
+              className="h-[34px] px-3 border border-[#e6e7ea] bg-white text-[12.5px]"
+            >
+              <option value="ALL">All Stages ({runs.length})</option>
+              <option value="DRAFT">Draft</option>
+              <option value="CALCULATED">Calculated / Pending Review</option>
+              <option value="REVIEWED">Approved (Reviewed)</option>
+              <option value="LOCKED">Finalized (Locked)</option>
+              <option value="EXPORTED">Exported</option>
+            </select>
+          </div>
+
           {runs.length === 0 ? (
             <EmptyState
               icon={<IndianRupee className="w-5 h-5" />}
@@ -541,7 +606,9 @@ export function LivePayrollView({ userProfile }: LivePayrollViewProps) {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#e6e7ea] text-[13.5px]">
-                  {runs.map((run) => {
+                  {runs
+                    .filter((run) => stageFilter === 'ALL' || run.stage === stageFilter)
+                    .map((run) => {
                     const badge = stageBadge(run.stage);
                     const selfMaker = isMakerOfRun(run);
                     return (
@@ -728,6 +795,101 @@ export function LivePayrollView({ userProfile }: LivePayrollViewProps) {
         </div>
       )}
 
+      {/* TAB: Salary Components */}
+      {tab === 'components' && canViewComp && (
+        <PayrollComponentsPanel canManage={canManageComp} />
+      )}
+
+      {/* TAB: Salary Structure Templates */}
+      {tab === 'structures' && canViewComp && (
+        <PayrollTemplatesPanel
+          canManage={canManageComp}
+          assignedStructures={structures}
+          onAssignTemplate={(tpl) => {
+            const basicLine = tpl.components.find((c) => c.code === 'BASIC');
+            const basicVal = basicLine ? Number(basicLine.value) : 0;
+            const allowances = Math.max(0, tpl.total_earnings - basicVal);
+            setCompBasic(String(basicVal));
+            setCompAllowances(String(allowances));
+            setCompOther('0');
+            setCompDeductions(String(tpl.total_deductions));
+            setCompNotes(`Template: ${tpl.name} (${tpl.code})`);
+            setCompOpen(true);
+            setTab('compensation');
+          }}
+        />
+      )}
+
+      {/* TAB: Review & Approval Queue */}
+      {tab === 'review' && (canApprove || canReview) && (
+        <div className="space-y-4">
+          <SectionHeader
+            title="Payroll Review & Approval Queue"
+            badge={`${pendingReviewCount} Pending`}
+            subtitle="Independent Checker review with Maker/Checker separation of duties"
+          />
+          {runs.filter((r) => r.stage === 'CALCULATED').length === 0 ? (
+            <EmptyState
+              icon={<ShieldCheck className="w-5 h-5" />}
+              message="No payroll runs are currently awaiting review."
+              description="Calculated runs submitted by Payroll Admin appear here for independent approval or rejection."
+            />
+          ) : (
+            <div className="space-y-3">
+              {runs
+                .filter((r) => r.stage === 'CALCULATED')
+                .map((run) => {
+                  const selfMaker = isMakerOfRun(run);
+                  return (
+                    <Card key={`rev-${run.runId}`} padding="md" className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="text-[15px] font-semibold text-[#14161c] tabular-nums">
+                            Pay Period {run.periodCode} ({run.periodStart} to {run.periodEnd})
+                          </div>
+                          <div className="text-[12.5px] text-[#7b7f8a]">
+                            Eligible: {run.employeeCount} · Ineligible: {run.ineligibleCount} · Gross:{' '}
+                            {formatPayrollInr(run.totalGross)} · Deductions:{' '}
+                            {formatPayrollInr(run.totalDeductions)} · Net:{' '}
+                            <strong className="text-[#14161c]">{formatPayrollInr(run.totalNet)}</strong>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void openRunDrawer(run)}
+                          >
+                            Inspect Breakdown
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={busyAction || selfMaker}
+                            onClick={() => void handleReviewDecision(run, 'APPROVED')}
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{selfMaker ? 'Maker Locked' : 'Approve'}</span>
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={busyAction || selfMaker}
+                            onClick={() => void handleReviewDecision(run, 'REJECTED')}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Reject</span>
+                          </Button>
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* TAB: My Payslips (Self-service released payslips only) */}
       {tab === 'payslips' && (
         <div className="space-y-4">
@@ -759,6 +921,16 @@ export function LivePayrollView({ userProfile }: LivePayrollViewProps) {
                   <div className="text-[12px] text-[#7b7f8a] tabular-nums">
                     Gross {formatPayrollInr(ps.grossMonthly)} · Deductions{' '}
                     {formatPayrollInr(ps.fixedDeductionsMonthly)}
+                  </div>
+                  <div className="pt-1" onClick={(e) => e.stopPropagation()}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => openPrintablePayslipPdf(ps, userProfile.tenantId)}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download / Print PDF</span>
+                    </Button>
                   </div>
                 </Card>
               ))}

@@ -57,7 +57,7 @@ create policy "audit_logs_select_tenant_admin" on public.audit_logs
       where u.uid = (select auth.uid())
         and u.status = 'ACTIVE'
         and t.status = 'ACTIVE'
-        and u.tenant_id = tenant_id
+        and u.tenant_id = public.audit_logs.tenant_id
         and u.role in ('TENANT_OWNER', 'TENANT_ADMIN')
     )
   );

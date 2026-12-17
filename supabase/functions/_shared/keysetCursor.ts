@@ -97,3 +97,16 @@ export function paginateKeysetRows<T extends { id: string }>(
   const nextCursor = hasMore && last ? encodeKeysetCursor(getSortValue(last), String(last.id), sort) : null;
   return { items, nextCursor, hasMore };
 }
+
+export function extractSortedDepartments(
+  rows: ReadonlyArray<{ department?: unknown }>
+): string[] {
+  const set = new Set<string>();
+  for (const row of rows) {
+    if (typeof row.department === 'string') {
+      const trimmed = row.department.trim();
+      if (trimmed) set.add(trimmed);
+    }
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b));
+}

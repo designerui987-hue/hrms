@@ -80,6 +80,7 @@ export interface ListEmployeesRequest {
 
 export interface ListEmployeesResponse {
   employees: EmployeeDirectoryDto[];
+  departments: string[];
   nextCursor: string | null;
   hasMore: boolean;
   scope: EmployeeListScope;

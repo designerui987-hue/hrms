@@ -169,3 +169,12 @@
   - `public.users` in `vetanos-staging-test`: 5 `ACTIVE` synthetic accounts (`EMPLOYEE`, `HR_ADMIN`, `MANAGER`, `PAYROLL_ADMIN`, `TENANT_ADMIN`).
   - Local `.env.staging.test`: present, gitignored, URL and tenant ID valid, all 6 required secrets `SET`, **but authenticated preflight is `BLOCKED`** because the 5 synthetic account passwords are not distinct (`distinctPasswords: false`) and do not meet minimum strength (`allStrongMin12: false`); no live sign-in was attempted.
   - Optional fixtures (`STAGING_CROSS_TENANT_*`, `STAGING_INACTIVE_EMAIL`, `STAGING_EXPIRED_JWT`, `STAGING_PAYROLL_REVIEWER_EMAIL`): not configured.
+
+---
+
+## 9. Phase 2F.6.5.1 — Complete Department Filter Options (`fix/phase-2f651-complete-department-options`)
+- **Narrow Scope-Filtered Metadata Query (`listEmployees/index.ts`, `_shared/keysetCursor.ts`):**
+  - `listEmployees` now executes a parallel `.select('department')` query scoped solely by `caller.tenantId` and `scope` (`organization` / `team` / `self`), independent of `search`, `department`, `employmentStatus`, `sort`, and `pageSize`.
+  - `extractSortedDepartments` returns unique, trimmed, alphabetically sorted department names in `ListEmployeesResponse.departments` without exposing any employee PII or broadening role visibility.
+- **UI Integration (`LiveEmployeeDirectoryPanel.tsx`, `employeeMasterService.ts`):**
+  - Replaced page-derived `knownDepartments` with server-returned `res.departments` so departments beyond page 1 and outside active search/status filters remain available in the dropdown.

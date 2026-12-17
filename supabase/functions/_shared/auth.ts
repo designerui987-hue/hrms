@@ -43,24 +43,47 @@ export const SUPPORTED_ROLES: readonly RoleCode[] = [
   'EMPLOYEE',
 ];
 
+const TENANT_ASSIGNABLE_ROLES: readonly RoleCode[] = [
+  'TENANT_OWNER',
+  'TENANT_ADMIN',
+  'HR_ADMIN',
+  'HR_EXECUTIVE',
+  'MANAGER',
+  'PAYROLL_ADMIN',
+  'PAYROLL_REVIEWER',
+  'EMPLOYEE',
+];
+
 const ASSIGNABLE_ROLES_BY_CALLER: Record<string, readonly RoleCode[]> = {
-  TENANT_OWNER: SUPPORTED_ROLES,
-  SUPER_ADMIN: SUPPORTED_ROLES,
+  TENANT_OWNER: TENANT_ASSIGNABLE_ROLES,
   TENANT_ADMIN: ['HR_ADMIN', 'HR_EXECUTIVE', 'MANAGER', 'PAYROLL_ADMIN', 'PAYROLL_REVIEWER', 'EMPLOYEE'],
   HR_ADMIN: ['MANAGER', 'PAYROLL_ADMIN', 'PAYROLL_REVIEWER', 'EMPLOYEE'],
 };
 
 export function canCallerAssignRole(callerRole: RoleCode, targetRole: RoleCode): boolean {
+  if (targetRole === 'SUPER_ADMIN') return false;
   const allowed = ASSIGNABLE_ROLES_BY_CALLER[callerRole];
   return Array.isArray(allowed) && allowed.includes(targetRole);
 }
 
+/**
+ * Tenant-scoped HR/Admin authorization.
+ * Platform SUPER_ADMIN is strictly excluded from implicit tenant HR/admin privileges.
+ */
 export function isHrOrAdmin(role: RoleCode): boolean {
-  return role === 'TENANT_OWNER' || role === 'SUPER_ADMIN' || role === 'TENANT_ADMIN' || role === 'HR_ADMIN';
+  return role === 'TENANT_OWNER' || role === 'TENANT_ADMIN' || role === 'HR_ADMIN';
 }
 
+/**
+ * Tenant-scoped Owner/Admin authorization.
+ * Platform SUPER_ADMIN is strictly excluded from implicit tenant owner/audit privileges.
+ */
 export function isTenantOwnerOrAdmin(role: RoleCode): boolean {
-  return role === 'TENANT_OWNER' || role === 'SUPER_ADMIN' || role === 'TENANT_ADMIN';
+  return role === 'TENANT_OWNER' || role === 'TENANT_ADMIN';
+}
+
+export function isPlatformSuperAdmin(role: RoleCode): boolean {
+  return role === 'SUPER_ADMIN';
 }
 
 export interface VerifiedCaller {

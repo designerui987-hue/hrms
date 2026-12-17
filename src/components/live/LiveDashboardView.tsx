@@ -80,7 +80,7 @@ export function LiveDashboardView({ userProfile, onNavigate }: LiveDashboardView
       setTenantProfiles([]);
       setLoadError(
         result.error ||
-          'Unable to load tenant accounts from Firestore. Confirm Firestore rules are published.'
+          'Unable to load tenant accounts from the directory service. Please retry.'
       );
     } else {
       setTenantProfiles(result.profiles);

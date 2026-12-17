@@ -6,6 +6,7 @@ import {
   jsonResponse,
   verifyCaller,
 } from '../_shared/auth.ts';
+import { paginateAuditRows, parseAuditCursor } from '../_shared/auditCursor.ts';
 
 function toDto(row: Record<string, unknown>) {
   return {
@@ -33,7 +34,7 @@ Deno.serve(async (req: Request) => {
   const { adminClient, caller } = verified;
 
   if (!isTenantOwnerOrAdmin(caller.role)) {
-    return errorResponse('Only Tenant Owner, Super Admin, or Tenant Admin can view audit logs.', 403);
+    return errorResponse('Only Tenant Owner or Tenant Admin can view audit logs.', 403);
   }
 
   let body: Record<string, unknown> = {};
@@ -49,7 +50,19 @@ Deno.serve(async (req: Request) => {
     .select('*')
     .eq('tenant_id', caller.tenantId)
     .order('occurred_at', { ascending: false })
+    .order('event_id', { ascending: false })
     .limit(pageSize + 1);
+
+  if (body.cursor !== undefined && body.cursor !== null && String(body.cursor).trim() !== '') {
+    const parsed = parseAuditCursor(body.cursor);
+    if (!parsed.ok) {
+      return errorResponse(parsed.error, 400);
+    }
+    const { occurredAt, eventId } = parsed.cursor;
+    query = query.or(
+      `occurred_at.lt.${occurredAt},and(occurred_at.eq.${occurredAt},event_id.lt.${eventId})`
+    );
+  }
 
   if (typeof body.eventType === 'string' && body.eventType.trim()) {
     query = query.eq('event_type', body.eventType.trim());
@@ -67,10 +80,12 @@ Deno.serve(async (req: Request) => {
   const { data, error } = await query;
   if (error) return errorResponse(error.message || 'Unable to load audit logs.', 400);
 
-  const rows = (data ?? []) as Record<string, unknown>[];
+  const rows = (data ?? []) as Array<Record<string, unknown> & { occurred_at: string; event_id: string }>;
+  const { items, nextCursor, hasMore } = paginateAuditRows(rows, pageSize);
+
   return jsonResponse({
-    events: rows.slice(0, pageSize).map(toDto),
-    nextCursor: null,
-    hasMore: rows.length > pageSize,
+    events: items.map(toDto),
+    nextCursor,
+    hasMore,
   });
 });

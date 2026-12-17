@@ -444,7 +444,7 @@ export async function loadLiveTenantProfilesForPrincipal(
       error:
         err instanceof Error && err.message
           ? err.message
-          : 'Unable to load tenant accounts from Firestore. Please retry.',
+          : 'Unable to load tenant accounts from the directory service. Please retry.',
     };
   }
 }

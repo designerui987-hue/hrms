@@ -1,0 +1,52 @@
+name: VetanOS PostgreSQL Migration Replay & RLS Gate
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  postgres-replay-and-rls:
+    name: PostgreSQL 17 Clean Migration Replay & Runtime RLS Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17.2-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_ephemeral_pg_password
+          POSTGRES_DB: vetanos_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Replay Supabase bootstrap & all 9 migrations in chronological order
+        env:
+          PGPASSWORD: ci_ephemeral_pg_password
+        run: |
+          psql -h localhost -U postgres -d vetanos_ci -v ON_ERROR_STOP=1 -f tests/sql/00_supabase_bootstrap.sql
+          for f in $(ls -1 supabase/migrations/*.sql | sort); do
+            echo "Applying migration: $f"
+            psql -h localhost -U postgres -d vetanos_ci -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+      - name: Execute runtime PostgreSQL RLS, Storage, Audit & RPC security tests
+        env:
+          PGPASSWORD: ci_ephemeral_pg_password
+        run: |
+          psql -h localhost -U postgres -d vetanos_ci -v ON_ERROR_STOP=1 -f tests/sql/01_verify_schema_and_rls_runtime.sql

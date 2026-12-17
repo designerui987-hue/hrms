@@ -3,6 +3,7 @@ export type KeysetSortKind = 'iso_date' | 'timestamp' | 'text';
 export interface ParsedKeysetCursor {
   sortValue: string;
   id: string;
+  sort?: string;
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -27,13 +28,15 @@ function fromBase64Url(encoded: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-export function encodeKeysetCursor(sortValue: string, id: string): string {
-  return toBase64Url(JSON.stringify({ v: 1, s: sortValue, i: id }));
+export function encodeKeysetCursor(sortValue: string, id: string, sort?: string): string {
+  const payload = sort ? { v: 1, s: sortValue, i: id, m: sort } : { v: 1, s: sortValue, i: id };
+  return toBase64Url(JSON.stringify(payload));
 }
 
 export function parseKeysetCursor(
   raw: unknown,
-  kind: KeysetSortKind
+  kind: KeysetSortKind,
+  expectedSort?: string
 ): { ok: true; cursor: ParsedKeysetCursor } | { ok: false; error: string } {
   if (typeof raw !== 'string' || !raw.trim()) {
     return { ok: false, error: 'Invalid pagination cursor.' };
@@ -51,6 +54,10 @@ export function parseKeysetCursor(
   if (obj.v !== 1 || typeof obj.s !== 'string' || typeof obj.i !== 'string') {
     return { ok: false, error: 'Malformed pagination cursor.' };
   }
+  const sort = typeof obj.m === 'string' ? obj.m.trim() : undefined;
+  if (expectedSort !== undefined && sort !== expectedSort) {
+    return { ok: false, error: 'Pagination cursor does not match the selected sort order.' };
+  }
   const sortValue = obj.s;
   const id = obj.i.trim();
   if (!UUID_REGEX.test(id)) {
@@ -67,7 +74,11 @@ export function parseKeysetCursor(
   } else if (!sortValue || sortValue.length > 300) {
     return { ok: false, error: 'Malformed text pagination cursor.' };
   }
-  return { ok: true, cursor: { sortValue, id } };
+  return { ok: true, cursor: { sortValue, id, ...(sort ? { sort } : {}) } };
+}
+
+export function escapePostgrestIlikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, '\\$&');
 }
 
 export function quotePostgrestValue(val: string): string {
@@ -77,11 +88,12 @@ export function quotePostgrestValue(val: string): string {
 export function paginateKeysetRows<T extends { id: string }>(
   rows: readonly T[],
   pageSize: number,
-  getSortValue: (row: T) => string
+  getSortValue: (row: T) => string,
+  sort?: string
 ): { items: T[]; nextCursor: string | null; hasMore: boolean } {
   const hasMore = rows.length > pageSize;
   const items = rows.slice(0, pageSize);
   const last = items[items.length - 1];
-  const nextCursor = hasMore && last ? encodeKeysetCursor(getSortValue(last), String(last.id)) : null;
+  const nextCursor = hasMore && last ? encodeKeysetCursor(getSortValue(last), String(last.id), sort) : null;
   return { items, nextCursor, hasMore };
 }

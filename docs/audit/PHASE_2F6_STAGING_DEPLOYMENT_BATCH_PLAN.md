@@ -113,3 +113,11 @@ All Batch 1A security/data-minimization and keyset-pagination backlog items are 
 
 ## Phase 2F.6.4 Status — Final Batch 1A DTO Hardening Complete
 All post-merge DTO findings (`reviewComment` gating, role-aware `mapCorrectionRow` snapshots/reviewReason, removal of `updatedByUid`/`createdByUid` from leave balance/holiday DTOs, and `EmployeeDirectoryDto` alignment) are implemented and verified in `fix/phase-2f64-final-batch1a-dto`. Ready for PR review and approved Batch 1A staging deployment (`tqphoygneegkuvrruxxf`).
+
+
+---
+
+## Phase 2F.6.5 Status — UI/Pagination Integration & Read-Only Staging Preflight (`fix/phase-2f65-batch1a-ui-preflight`)
+- **UI & API Integration Complete:** `LiveEmployeeDirectoryPanel.tsx` renders `RESTRICTED` when `accountLinked` is omitted (`undefined`) and delegates `search`, `department`, `employmentStatus`, and `sort` (`name_asc`, `name_desc`, `id_asc`, `joining_desc`) to `listEmployees` with server-side keyset cursor reset on filter/sort changes.
+- **Read-Only Staging Infrastructure Preflight (`tqphoygneegkuvrruxxf`):** `ACTIVE_HEALTHY`, 11/11 migrations applied, 24/24 `public` tables with RLS enabled, 5 `ACTIVE` synthetic accounts (`EMPLOYEE`, `HR_ADMIN`, `MANAGER`, `PAYROLL_ADMIN`, `TENANT_ADMIN`).
+- **Authenticated Staging Preflight Gate (`BLOCKED`):** `.env.staging.test` has all 6 required keys `SET`, but the 5 synthetic passwords are shared/weak (`distinctPasswords: false`, `allStrongMin12: false`), so authenticated smoke execution is blocked until unique strong passwords are rotated in staging Auth and `.env.staging.test`. Optional fixtures (`STAGING_CROSS_TENANT_*`, `STAGING_INACTIVE_EMAIL`, `STAGING_EXPIRED_JWT`, `STAGING_PAYROLL_REVIEWER_EMAIL`) remain unconfigured.

@@ -70,8 +70,10 @@ export interface UpdateEmployeeRequest {
 }
 
 export interface ListEmployeesRequest {
+  search?: string;
   department?: string;
   employmentStatus?: EmploymentStatus | 'ALL';
+  sort?: EmployeeSortField;
   pageSize?: number;
   cursor?: string | null;
 }

@@ -34,7 +34,7 @@ describe('Phase 2F.6.3 — Batch 1A Data-Minimization & Keyset Pagination', () =
     assert.doesNotMatch(src, /userUid:/, 'listEmployees must not expose userUid');
     assert.doesNotMatch(src, /photoPath:/, 'listEmployees must not expose raw photoPath');
     assert.match(src, /if \(isHr \|\| isSelf\)/, 'listEmployees must gate personal PII to HR or self');
-    assert.match(src, /order\('display_name',\s*\{\s*ascending:\s*true\s*\}\)\s*\.order\('id'/, 'listEmployees must use unique id tie-breaker');
+    assert.match(src, /\.order\(sortCfg\.column,\s*\{\s*ascending:\s*sortCfg\.ascending\s*\}\)\s*\.order\('id',\s*\{\s*ascending:\s*sortCfg\.ascending\s*\}\)/, 'listEmployees must use unique id tie-breaker');
   });
 
   it('verifies listLeaveRequests & getLeaveDashboard gate reviewComment/cancellationReason and minimize onLeaveToday', () => {

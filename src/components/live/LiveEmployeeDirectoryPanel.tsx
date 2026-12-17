@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -21,7 +21,6 @@ import {
   callCreateEmployee,
   callListEmployees,
   callUpdateEmployee,
-  filterAndSortEmployees,
   formatEmployeeMasterError,
 } from '../../services/employeeMasterService';
 import type { UserProfile } from '../../services/userProfileService';
@@ -39,6 +38,41 @@ import {
 interface LiveEmployeeDirectoryPanelProps {
   callerProfile: UserProfile;
   onNavigateToInvitations?: () => void;
+}
+
+export function getAccountLinkDisplay(
+  accountLinked: boolean | undefined,
+  uninvitedLabel: string = 'UNINVITED'
+): { label: string; tone: 'ok' | 'muted' } {
+  if (accountLinked === true) {
+    return { label: 'LINKED', tone: 'ok' };
+  }
+  if (accountLinked === false) {
+    return { label: uninvitedLabel, tone: 'muted' };
+  }
+  return { label: 'RESTRICTED', tone: 'muted' };
+}
+
+export function buildListEmployeesQueryParams(params: {
+  search?: string;
+  department?: string;
+  employmentStatus?: EmploymentStatus | 'ALL';
+  sortBy?: EmployeeSortField;
+  pageSize?: number;
+  cursor?: string | null;
+}) {
+  const trimmedSearch = (params.search ?? '').trim();
+  return {
+    search: trimmedSearch ? trimmedSearch : undefined,
+    department: params.department && params.department !== 'ALL' ? params.department : undefined,
+    employmentStatus:
+      params.employmentStatus && params.employmentStatus !== 'ALL'
+        ? params.employmentStatus
+        : undefined,
+    sort: params.sortBy ?? 'name_asc',
+    pageSize: params.pageSize ?? 25,
+    ...(params.cursor ? { cursor: params.cursor } : {}),
+  };
 }
 
 function employmentStatusTone(status: EmploymentStatus): 'ok' | 'warn' | 'danger' | 'muted' {
@@ -69,9 +103,18 @@ export function LiveEmployeeDirectoryPanel({
 
   // Filters & sorting
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<EmploymentStatus | 'ALL'>('ALL');
   const [sortBy, setSortBy] = useState<EmployeeSortField>('name_asc');
+  const [knownDepartments, setKnownDepartments] = useState<string[]>([]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(query.trim());
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   // Create modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -108,12 +151,24 @@ export function LiveEmployeeDirectoryPanel({
   const loadDirectory = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
+    setNextCursor(null);
+    setHasMore(false);
     try {
-      const res = await callListEmployees({
-        employmentStatus: statusFilter === 'ALL' ? undefined : statusFilter,
-        pageSize: 25,
-      });
+      const res = await callListEmployees(
+        buildListEmployeesQueryParams({
+          search: debouncedQuery,
+          department: deptFilter,
+          employmentStatus: statusFilter,
+          sortBy,
+          pageSize: 25,
+        })
+      );
       setEmployees(res.employees);
+      setKnownDepartments((prev) =>
+        Array.from(
+          new Set([...prev, ...res.employees.map((e) => e.department).filter(Boolean)])
+        ).sort()
+      );
       setScope(res.scope);
       setNextCursor(res.nextCursor);
       setHasMore(res.hasMore);
@@ -125,7 +180,7 @@ export function LiveEmployeeDirectoryPanel({
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [debouncedQuery, deptFilter, statusFilter, sortBy]);
 
   useEffect(() => {
     void loadDirectory();
@@ -136,15 +191,25 @@ export function LiveEmployeeDirectoryPanel({
     setLoadingMore(true);
     setLoadError(null);
     try {
-      const res = await callListEmployees({
-        employmentStatus: statusFilter === 'ALL' ? undefined : statusFilter,
-        pageSize: 25,
-        cursor: nextCursor,
-      });
+      const res = await callListEmployees(
+        buildListEmployeesQueryParams({
+          search: debouncedQuery,
+          department: deptFilter,
+          employmentStatus: statusFilter,
+          sortBy,
+          pageSize: 25,
+          cursor: nextCursor,
+        })
+      );
       setEmployees((prev) => {
         const seen = new Set(prev.map((e) => e.employeeId));
         return [...prev, ...res.employees.filter((e) => !seen.has(e.employeeId))];
       });
+      setKnownDepartments((prev) =>
+        Array.from(
+          new Set([...prev, ...res.employees.map((e) => e.department).filter(Boolean)])
+        ).sort()
+      );
       setNextCursor(res.nextCursor);
       setHasMore(res.hasMore);
     } catch (err) {
@@ -154,21 +219,9 @@ export function LiveEmployeeDirectoryPanel({
     }
   };
 
-  const departments = useMemo(
-    () => Array.from(new Set(employees.map((e) => e.department).filter(Boolean))).sort(),
-    [employees]
-  );
+  const departments = knownDepartments;
 
-  const visibleEmployees = useMemo(
-    () =>
-      filterAndSortEmployees(employees, {
-        query,
-        department: deptFilter,
-        employmentStatus: statusFilter,
-        sortBy,
-      }),
-    [employees, query, deptFilter, statusFilter, sortBy]
-  );
+  const visibleEmployees = employees;
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -320,11 +373,10 @@ export function LiveEmployeeDirectoryPanel({
       key: 'auth',
       header: 'Account Link',
       align: 'right',
-      render: (e) => (
-        <StatusLabel tone={e.accountLinked ? 'ok' : 'muted'}>
-          {e.accountLinked ? 'LINKED' : 'UNINVITED'}
-        </StatusLabel>
-      ),
+      render: (e) => {
+        const linkState = getAccountLinkDisplay(e.accountLinked, 'UNINVITED');
+        return <StatusLabel tone={linkState.tone}>{linkState.label}</StatusLabel>;
+      },
     },
   ];
 
@@ -671,9 +723,10 @@ export function LiveEmployeeDirectoryPanel({
               <div className="border border-[#e6e7ea] p-3 bg-[#fafbfc]">
                 <div className="text-[11px] uppercase text-[#7b7f8a]">Login Account Link</div>
                 <div className="mt-1">
-                  <StatusLabel tone={selected.accountLinked ? 'ok' : 'muted'}>
-                    {selected.accountLinked ? 'LINKED' : 'NOT INVITED'}
-                  </StatusLabel>
+                  {(() => {
+                    const linkState = getAccountLinkDisplay(selected.accountLinked, 'NOT INVITED');
+                    return <StatusLabel tone={linkState.tone}>{linkState.label}</StatusLabel>;
+                  })()}
                 </div>
               </div>
             </div>
@@ -837,7 +890,7 @@ export function LiveEmployeeDirectoryPanel({
               </div>
             )}
 
-            {!selected.accountLinked && canInvite && onNavigateToInvitations && (
+            {selected.accountLinked === false && canInvite && onNavigateToInvitations && (
               <div className="border-t border-[#e6e7ea] pt-4">
                 <button
                   type="button"

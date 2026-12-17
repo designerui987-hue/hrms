@@ -82,6 +82,7 @@ Deno.test('platform SUPER_ADMIN separation and role assignment hierarchy', () =>
 import { mapAttendanceRow, mapCorrectionRow } from '../../supabase/functions/_shared/ist.ts';
 import {
   encodeKeysetCursor,
+  escapePostgrestIlikePattern,
   paginateKeysetRows,
   parseKeysetCursor,
   quotePostgrestValue,
@@ -330,4 +331,52 @@ Deno.test('keysetCursor traverses multi-page duplicate sort values with zero dup
 
   assertEquals(guard, 3);
   assertEquals(collectedIds, dataset.map((d) => d.id));
+});
+
+Deno.test('escapePostgrestIlikePattern and quotePostgrestValue neutralize PostgREST and LIKE metacharacters', () => {
+  const malicious = '100%_test\\a,b(c)"d';
+  const escaped = escapePostgrestIlikePattern(malicious);
+  assertEquals(escaped, '100\\%\\_test\\\\a,b(c)"d');
+  const quoted = quotePostgrestValue(`%${escaped}%`);
+  assertEquals(quoted, '"%100\\\\%\\\\_test\\\\\\\\a,b(c)\\"d%"');
+});
+
+Deno.test('keysetCursor rejects mismatched sort modes and traverses descending duplicate joining_date tie-breakers', () => {
+  const ascCursor = encodeKeysetCursor('Asha Rao', '00000000-0000-0000-0000-000000000001', 'name_asc');
+  const mismatch = parseKeysetCursor(ascCursor, 'text', 'name_desc');
+  assertEquals(mismatch.ok, false);
+
+  const joiningDataset = [
+    { id: '00000000-0000-0000-0000-000000000005', joining_date: '2026-12-10' },
+    { id: '00000000-0000-0000-0000-000000000004', joining_date: '2026-12-10' },
+    { id: '00000000-0000-0000-0000-000000000003', joining_date: '2026-11-01' },
+    { id: '00000000-0000-0000-0000-000000000002', joining_date: '2026-11-01' },
+    { id: '00000000-0000-0000-0000-000000000001', joining_date: '2026-10-15' },
+  ];
+
+  const collectedIds: string[] = [];
+  let cursor: string | null = null;
+  let guard = 0;
+
+  while (guard < 10) {
+    const parsed = cursor ? parseKeysetCursor(cursor, 'iso_date', 'joining_desc') : null;
+    if (parsed && !parsed.ok) {
+      throw new Error(parsed.error);
+    }
+    const filtered: typeof joiningDataset = parsed && parsed.ok
+      ? joiningDataset.filter(
+          (r) =>
+            r.joining_date < parsed.cursor.sortValue ||
+            (r.joining_date === parsed.cursor.sortValue && r.id < parsed.cursor.id)
+        )
+      : joiningDataset;
+    const page = paginateKeysetRows(filtered.slice(0, 3), 2, (r) => r.joining_date, 'joining_desc');
+    for (const item of page.items) collectedIds.push(item.id);
+    cursor = page.nextCursor;
+    guard += 1;
+    if (!cursor) break;
+  }
+
+  assertEquals(guard, 3);
+  assertEquals(collectedIds, joiningDataset.map((d) => d.id));
 });

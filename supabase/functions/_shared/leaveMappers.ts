@@ -6,13 +6,12 @@ export function mapLeaveBalanceRow(row: Record<string, unknown>) {
     leaveYear: Number(row.leave_year),
     entitlements: row.entitlements,
     updatedAt: row.updated_at,
-    updatedByUid: row.updated_by_uid,
   };
 }
 
 export function mapLeaveRequestRow(
   row: Record<string, unknown>,
-  options: { includeCancellationReason?: boolean } = {}
+  options: { includeCancellationReason?: boolean; includeReviewComment?: boolean } = {}
 ) {
   const dto: Record<string, unknown> = {
     leaveId: row.leave_id,
@@ -31,9 +30,11 @@ export function mapLeaveRequestRow(
     updatedAt: row.updated_at,
     reviewedByRole: row.reviewed_by_role ?? null,
     reviewedAt: row.reviewed_at ?? null,
-    reviewComment: row.review_comment ?? null,
     cancelledAt: row.cancelled_at ?? null,
   };
+  if (options.includeReviewComment !== false) {
+    dto.reviewComment = row.review_comment ?? null;
+  }
   if (options.includeCancellationReason !== false) {
     dto.cancellationReason = row.cancellation_reason ?? null;
   }
@@ -65,6 +66,5 @@ export function mapHolidayRow(row: Record<string, unknown>) {
     optional: Boolean(row.optional),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    createdByUid: row.created_by_uid,
   };
 }

@@ -30,11 +30,16 @@ function toDto(row: Record<string, unknown>, caller: VerifiedCaller) {
   }
 
   if (isHr || isSelf) {
+    base.accountLinked = Boolean(row.user_uid);
     base.preferredName = row.preferred_name ?? null;
     base.personalEmail = row.personal_email ?? null;
     base.phone = row.phone ?? null;
     base.address = row.address ?? null;
     base.emergencyContact = row.emergency_contact ?? null;
+  }
+
+  if (isSelf) {
+    base.photoPath = row.photo_path ?? null;
   }
 
   return base;

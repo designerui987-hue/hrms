@@ -37,13 +37,30 @@ describe('Phase 2F.6.3 — Batch 1A Data-Minimization & Keyset Pagination', () =
     assert.match(src, /order\('display_name',\s*\{\s*ascending:\s*true\s*\}\)\s*\.order\('id'/, 'listEmployees must use unique id tie-breaker');
   });
 
-  it('verifies listLeaveRequests & getLeaveDashboard strip UIDs/idempotencyKey and minimize onLeaveToday', () => {
+  it('verifies listLeaveRequests & getLeaveDashboard gate reviewComment/cancellationReason and minimize onLeaveToday', () => {
     const leaveReqSrc = readFn('listLeaveRequests');
-    assert.match(leaveReqSrc, /includeCancellationReason:\s*isHr \|\| String\(row\.employee_id\) === caller\.employeeId/);
+    assert.match(leaveReqSrc, /includeCancellationReason:\s*canSeePrivateReview/);
+    assert.match(leaveReqSrc, /includeReviewComment:\s*canSeePrivateReview/);
 
     const dashSrc = readFn('getLeaveDashboard');
     assert.match(dashSrc, /mapOnLeaveTodaySummary/, 'getLeaveDashboard must use minimal mapOnLeaveTodaySummary');
     assert.doesNotMatch(dashSrc, /mapLeaveRequestRow/, 'getLeaveDashboard must not expose full leave request DTOs in onLeaveToday');
+  });
+
+  it('verifies listAttendanceCorrections gates reviewReason and snapshots by role and status', () => {
+    const src = readFn('listAttendanceCorrections');
+    assert.match(src, /includeReviewReason:\s*canSeeFull/);
+    assert.match(src, /includeAppliedSnapshot:\s*canSeeFull/);
+    assert.match(src, /includeOriginalSnapshot:\s*canSeeFull \|\| String\(row\.status\) === 'PENDING'/);
+  });
+
+  it('verifies EmployeeDirectoryDto omits userUid/photoPath and marks managerId optional', () => {
+    const svcSrc = fs.readFileSync(path.join(ROOT, 'src/services/employeeMasterService.ts'), 'utf8');
+    const ifaceMatch = svcSrc.match(/export interface EmployeeDirectoryDto \{[\s\S]*?\}/);
+    assert.ok(ifaceMatch, 'EmployeeDirectoryDto must exist');
+    assert.doesNotMatch(ifaceMatch[0], /\buserUid\b/);
+    assert.doesNotMatch(ifaceMatch[0], /\bphotoPath\b/);
+    assert.match(ifaceMatch[0], /managerId\?:\s*string \| null;/);
   });
 
   it('verifies listEmployeeInvitations remains restricted to isHrOrAdmin (SUPER_ADMIN excluded)', () => {

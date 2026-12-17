@@ -24,20 +24,23 @@ export interface EmployeeDirectoryDto {
   workEmail: string;
   department: string;
   designation: string;
-  managerId: string | null;
+  managerId?: string | null;
   joiningDate: string;
   employmentType: EmploymentType;
   employmentStatus: EmploymentStatus;
   workLocation: string;
-  userUid?: string | null;
   preferredName?: string | null;
   personalEmail?: string | null;
   phone?: string | null;
   address?: string | null;
   emergencyContact?: string | null;
-  photoPath?: string | null;
   createdAt: string;
   updatedAt: string;
+  accountLinked?: boolean;
+}
+
+export interface SelfEmployeeProfileDto extends EmployeeDirectoryDto {
+  photoPath?: string | null;
 }
 
 export interface CreateEmployeeRequest {
@@ -192,8 +195,8 @@ export interface UpdateOwnPersonalProfileRequest {
 
 export async function callUpdateOwnPersonalProfile(
   input: UpdateOwnPersonalProfileRequest
-): Promise<EmployeeDirectoryDto> {
-  return invokeSupabaseFunction<UpdateOwnPersonalProfileRequest, EmployeeDirectoryDto>(
+): Promise<SelfEmployeeProfileDto> {
+  return invokeSupabaseFunction<UpdateOwnPersonalProfileRequest, SelfEmployeeProfileDto>(
     'updateOwnPersonalProfile',
     input
   );

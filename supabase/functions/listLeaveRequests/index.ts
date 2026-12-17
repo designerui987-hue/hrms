@@ -74,11 +74,13 @@ Deno.serve(async (req: Request) => {
   const { items, nextCursor, hasMore } = paginateKeysetRows(rows, pageSize, (r) => String(r.created_at ?? ''));
 
   return jsonResponse({
-    requests: items.map((row) =>
-      mapLeaveRequestRow(row, {
-        includeCancellationReason: isHr || String(row.employee_id) === caller.employeeId,
-      })
-    ),
+    requests: items.map((row) => {
+      const canSeePrivateReview = isHr || String(row.employee_id) === caller.employeeId;
+      return mapLeaveRequestRow(row, {
+        includeCancellationReason: canSeePrivateReview,
+        includeReviewComment: canSeePrivateReview,
+      });
+    }),
     nextCursor,
     hasMore,
     scope,

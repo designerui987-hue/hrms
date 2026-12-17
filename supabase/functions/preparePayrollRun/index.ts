@@ -1,5 +1,5 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { auditFailureResponse, errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { isValidIsoDate } from '../_shared/ist.ts';
 import { isPayrollMakerRole, mapPayrollRunRow } from '../_shared/payrollMappers.ts';
 
@@ -87,7 +87,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (auditErr) {
     console.error('[preparePayrollRun] audit write failed:', auditErr);
-    return errorResponse('Payroll run created, but required audit logging failed.', 500);
+    return auditFailureResponse('Payroll run preparation', 'payroll_runs', runId);
   }
 
   return jsonResponse(mapPayrollRunRow(inserted));

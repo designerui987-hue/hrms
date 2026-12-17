@@ -1,5 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
+  auditFailureResponse,
   errorResponse,
   handleCorsAndMethod,
   isHrOrAdmin,
@@ -52,17 +53,22 @@ Deno.serve(async (req: Request) => {
 
   if (updErr || !updated) return errorResponse('Unable to revoke invitation.', 400);
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'EMPLOYEE_INVITATION_REVOKED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'invitations',
-    targetResourceId: invitationId,
-    targetEmployeeId: updated.employee_id,
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'EMPLOYEE_INVITATION_REVOKED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'invitations',
+      targetResourceId: invitationId,
+      targetEmployeeId: updated.employee_id,
+    });
+  } catch (auditErr) {
+    console.error('[revokeEmployeeInvitation] audit write failed:', auditErr);
+    return auditFailureResponse('Invitation revocation', 'invitations', invitationId);
+  }
 
   return jsonResponse({
     invitationId: updated.id,

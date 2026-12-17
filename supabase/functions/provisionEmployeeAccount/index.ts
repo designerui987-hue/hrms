@@ -1,5 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
+  auditFailureResponse,
   canCallerAssignRole,
   errorResponse,
   handleCorsAndMethod,
@@ -104,18 +105,23 @@ Deno.serve(async (req: Request) => {
     return errorResponse(safe.message, safe.status);
   }
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'USER_ACCOUNT_PROVISIONED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'users',
-    targetResourceId: newUid,
-    targetEmployeeId: employeeId,
-    metadata: { assignedRole: role, status },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'USER_ACCOUNT_PROVISIONED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'users',
+      targetResourceId: newUid,
+      targetEmployeeId: employeeId,
+      metadata: { assignedRole: role, status },
+    });
+  } catch (auditErr) {
+    console.error('[provisionEmployeeAccount] audit write failed:', auditErr);
+    return auditFailureResponse('Account provisioning', 'users', newUid);
+  }
 
   return jsonResponse({
     uid: newUid,

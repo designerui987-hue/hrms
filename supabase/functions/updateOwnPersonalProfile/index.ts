@@ -1,5 +1,5 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { errorResponse, handleCorsAndMethod, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { auditFailureResponse, errorResponse, handleCorsAndMethod, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 
 Deno.serve(async (req: Request) => {
   const preflight = handleCorsAndMethod(req);
@@ -53,17 +53,22 @@ Deno.serve(async (req: Request) => {
     return errorResponse('Employee profile not found for self-update.', 404);
   }
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'EMPLOYEE_SELF_PROFILE_UPDATED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'employees',
-    targetResourceId: updated.id,
-    targetEmployeeId: caller.employeeId,
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'EMPLOYEE_SELF_PROFILE_UPDATED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'employees',
+      targetResourceId: updated.id,
+      targetEmployeeId: caller.employeeId,
+    });
+  } catch (auditErr) {
+    console.error('[updateOwnPersonalProfile] audit write failed:', auditErr);
+    return auditFailureResponse('Self-profile update', 'employees', String(updated.id));
+  }
 
   return jsonResponse({
     id: updated.id,

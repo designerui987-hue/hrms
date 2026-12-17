@@ -10,7 +10,7 @@ function readMig(name: string): string {
 }
 
 describe('VetanOS Phase 2B — Foundational Database Recovery Verification', () => {
-  it('1. Orders all 9 migrations deterministically with foundational schemas preceding payroll/import', () => {
+  it('1. Orders all migrations deterministically with foundational schemas preceding payroll/import', () => {
     const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
     assert.deepEqual(files, [
       '20261214120000_tenant_identity_and_rbac_foundation.sql',
@@ -22,6 +22,7 @@ describe('VetanOS Phase 2B — Foundational Database Recovery Verification', () 
       '20261215170000_task0753_payroll_remediation.sql',
       '20261215180000_task07531_bulk_import_atomic.sql',
       '20261217133000_fix_payroll_rls_policies.sql',
+      '20261217150000_phase_2f1_atomic_correction_and_activation_rpcs.sql',
     ]);
   });
 

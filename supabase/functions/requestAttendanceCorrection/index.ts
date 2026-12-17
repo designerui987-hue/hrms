@@ -1,9 +1,8 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { auditFailureResponse, errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { isValidIsoDate, isValidIstTime, istDateAndTimeToUtcIso, mapCorrectionRow } from '../_shared/ist.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const preflight = handleCorsAndMethod(req);
   if (preflight) return preflight;
 
@@ -130,21 +129,25 @@ Deno.serve(async (req: Request) => {
     actor_role: caller.role,
     action: 'SUBMITTED',
     comment: reason,
-    snapshot: originalSnapshot,
   });
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'ATTENDANCE_CORRECTION_SUBMITTED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'attendance_corrections',
-    targetResourceId: correctionId,
-    targetEmployeeId: caller.employeeId,
-    metadata: { workDate, requestedStatus },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'ATTENDANCE_CORRECTION_SUBMITTED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'attendance_corrections',
+      targetResourceId: correctionId,
+      targetEmployeeId: caller.employeeId,
+      metadata: { workDate, requestedStatus },
+    });
+  } catch (auditErr) {
+    console.error('[requestAttendanceCorrection] audit write failed:', auditErr);
+    return auditFailureResponse('Attendance correction submission', 'attendance_corrections', correctionId);
+  }
 
   return jsonResponse(mapCorrectionRow(inserted));
 });

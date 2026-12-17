@@ -1,9 +1,8 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, handleCorsAndMethod, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { auditFailureResponse, errorResponse, handleCorsAndMethod, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { getServerIstDate, isValidIsoDate, mapAttendanceRow } from '../_shared/ist.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const preflight = handleCorsAndMethod(req);
   if (preflight) return preflight;
 
@@ -80,18 +79,23 @@ Deno.serve(async (req: Request) => {
     return errorResponse('Unable to record check-out.', 400);
   }
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'ATTENDANCE_CHECK_OUT',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'attendance_records',
-    targetResourceId: existing.attendance_id,
-    targetEmployeeId: caller.employeeId,
-    metadata: { workDate, workedMinutes },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'ATTENDANCE_CHECK_OUT',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'attendance_records',
+      targetResourceId: existing.attendance_id,
+      targetEmployeeId: caller.employeeId,
+      metadata: { workDate, workedMinutes },
+    });
+  } catch (auditErr) {
+    console.error('[attendanceCheckOut] audit write failed:', auditErr);
+    return auditFailureResponse('Attendance check-out', 'attendance_records', existing.attendance_id);
+  }
 
   return jsonResponse({ record: mapAttendanceRow(updated), idempotentReplay: false });
 });

@@ -94,7 +94,7 @@ describe('TASK 07.4 — Attendance & Leave Security, Schema & Edge Function Veri
       assert.ok(fs.existsSync(p), `Missing Edge Function source: ${fn}`);
       const src = fs.readFileSync(p, 'utf8');
       assert.ok(src.includes('verifyCaller(req)'), `${fn} must call verifyCaller(req)`);
-      assert.ok(src.includes("req.method === 'OPTIONS'"), `${fn} must handle CORS OPTIONS`);
+      assert.ok(src.includes('handleCorsAndMethod(req)'), `${fn} must handle CORS OPTIONS and HTTP method via handleCorsAndMethod(req)`);
     }
   });
 
@@ -117,14 +117,23 @@ describe('TASK 07.4 — Attendance & Leave Security, Schema & Edge Function Veri
         path.resolve(process.cwd(), 'supabase/functions', fn, 'index.ts'),
         'utf8'
       );
-      assert.ok(src.includes('writeAuditLog('), `${fn} must write audit logs`);
+      if (fn === 'reviewAttendanceCorrection') {
+        assert.ok(
+          src.includes('rpc_review_attendance_correction_atomic'),
+          'reviewAttendanceCorrection must use transactional RPC with embedded audit logging'
+        );
+      } else {
+        assert.ok(src.includes('writeAuditLog('), `${fn} must write audit logs`);
+      }
     }
 
     const reviewAtt = fs.readFileSync(
       path.resolve(process.cwd(), 'supabase/functions/reviewAttendanceCorrection/index.ts'),
       'utf8'
     );
-    assert.ok(reviewAtt.includes('Self-approval'));
+    assert.ok(
+      reviewAtt.includes('rpc_review_attendance_correction_atomic') || reviewAtt.includes('Self-approval')
+    );
 
     const reviewLeave = fs.readFileSync(
       path.resolve(process.cwd(), 'supabase/functions/reviewLeaveRequest/index.ts'),

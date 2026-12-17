@@ -1,5 +1,5 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { auditFailureResponse, errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { isValidIsoDate } from '../_shared/ist.ts';
 import { canViewAllPayrollRole, isPayrollMakerRole, roundCurrency } from '../_shared/payrollMappers.ts';
 
@@ -127,7 +127,7 @@ Deno.serve(async (req: Request) => {
       });
     } catch (auditErr) {
       console.error('[manageSalaryTemplates] audit write failed:', auditErr);
-      return errorResponse('Template status updated, but required audit logging failed.', 500);
+      return auditFailureResponse('Template status update', 'salary_structure_templates', String(updated.template_id));
     }
 
     return jsonResponse({ template: updated });
@@ -205,7 +205,7 @@ Deno.serve(async (req: Request) => {
       });
     } catch (auditErr) {
       console.error('[manageSalaryTemplates] audit write failed:', auditErr);
-      return errorResponse('Salary template saved, but required audit logging failed.', 500);
+      return auditFailureResponse('Salary template save', 'salary_structure_templates', String(saved.template_id));
     }
 
     return jsonResponse({ template: saved });

@@ -1,5 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
+  auditFailureResponse,
   errorResponse,
   handleCorsAndMethod,
   isHrOrAdmin,
@@ -61,17 +62,22 @@ Deno.serve(async (req: Request) => {
 
   if (updErr || !updated) return errorResponse('Unable to resend invitation.', 400);
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'EMPLOYEE_INVITATION_RESENT',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'invitations',
-    targetResourceId: invitationId,
-    targetEmployeeId: updated.employee_id,
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'EMPLOYEE_INVITATION_RESENT',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'invitations',
+      targetResourceId: invitationId,
+      targetEmployeeId: updated.employee_id,
+    });
+  } catch (auditErr) {
+    console.error('[resendEmployeeInvitation] audit write failed:', auditErr);
+    return auditFailureResponse('Invitation resend', 'invitations', invitationId);
+  }
 
   return jsonResponse({
     invitationId: updated.id,

@@ -1,5 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
+  auditFailureResponse,
   errorResponse,
   handleCorsAndMethod,
   isHrOrAdmin,
@@ -83,18 +84,23 @@ Deno.serve(async (req: Request) => {
     return errorResponse(safe.message, safe.status);
   }
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'EMPLOYEE_CREATED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'employees',
-    targetResourceId: row.id,
-    targetEmployeeId: employeeId,
-    metadata: { department, employmentStatus },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'EMPLOYEE_CREATED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'employees',
+      targetResourceId: row.id,
+      targetEmployeeId: employeeId,
+      metadata: { department, employmentStatus },
+    });
+  } catch (auditErr) {
+    console.error('[createEmployee] audit write failed:', auditErr);
+    return auditFailureResponse('Employee creation', 'employees', String(row.id));
+  }
 
   return jsonResponse({
     id: row.id,

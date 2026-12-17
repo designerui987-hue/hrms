@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
+  auditFailureResponse,
   errorResponse,
   handleCorsAndMethod,
   isHrOrAdmin,
@@ -12,7 +12,6 @@ import {
 import { mapLeaveBalanceRow, mapLeaveRequestRow } from '../_shared/leaveMappers.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const preflight = handleCorsAndMethod(req);
   if (preflight) return preflight;
 
@@ -82,18 +81,23 @@ Deno.serve(async (req: Request) => {
   const reqDto = mapLeaveRequestRow(rpcRes.request as Record<string, unknown>);
   const balDto = rpcRes.balance ? mapLeaveBalanceRow(rpcRes.balance as Record<string, unknown>) : null;
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: `LEAVE_${decision}`,
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'leave_requests',
-    targetResourceId: leaveId,
-    targetEmployeeId: String(reqDto.employeeId),
-    metadata: { decision, days: Number(reqDto.days), leaveType: String(reqDto.leaveType) },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: `LEAVE_${decision}`,
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'leave_requests',
+      targetResourceId: leaveId,
+      targetEmployeeId: String(reqDto.employeeId),
+      metadata: { decision, days: Number(reqDto.days), leaveType: String(reqDto.leaveType) },
+    });
+  } catch (auditErr) {
+    console.error('[reviewLeaveRequest] audit write failed:', auditErr);
+    return auditFailureResponse('Leave review', 'leave_requests', leaveId);
+  }
 
   return jsonResponse({ request: reqDto, balance: balDto });
 });

@@ -1,10 +1,9 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { auditFailureResponse, errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { countWorkingDaysExcludingHolidays, isValidIsoDate } from '../_shared/ist.ts';
 import { mapLeaveBalanceRow, mapLeaveRequestRow } from '../_shared/leaveMappers.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const preflight = handleCorsAndMethod(req);
   if (preflight) return preflight;
 
@@ -114,18 +113,23 @@ Deno.serve(async (req: Request) => {
   const balDto = mapLeaveBalanceRow(rpcRes.balance as Record<string, unknown>);
 
   if (!rpcRes.idempotentReplay) {
-    await writeAuditLog(adminClient, {
-      tenantId: caller.tenantId,
-      eventType: 'LEAVE_APPLIED',
-      outcome: 'SUCCESS',
-      actorUid: caller.uid,
-      actorRole: caller.role,
-      actorEmployeeId: caller.employeeId,
-      targetResourceType: 'leave_requests',
-      targetResourceId: String(reqDto.leaveId),
-      targetEmployeeId: caller.employeeId,
-      metadata: { leaveType, fromDate, toDate, days },
-    });
+    try {
+      await writeAuditLog(adminClient, {
+        tenantId: caller.tenantId,
+        eventType: 'LEAVE_APPLIED',
+        outcome: 'SUCCESS',
+        actorUid: caller.uid,
+        actorRole: caller.role,
+        actorEmployeeId: caller.employeeId,
+        targetResourceType: 'leave_requests',
+        targetResourceId: String(reqDto.leaveId),
+        targetEmployeeId: caller.employeeId,
+        metadata: { leaveType, fromDate, toDate, days },
+      });
+    } catch (auditErr) {
+      console.error('[applyLeave] audit write failed:', auditErr);
+      return auditFailureResponse('Leave application', 'leave_requests', String(reqDto.leaveId));
+    }
   }
 
   return jsonResponse({

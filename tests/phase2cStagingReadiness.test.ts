@@ -12,9 +12,9 @@ import {
 const MIGRATIONS_DIR = path.resolve(process.cwd(), 'supabase/migrations');
 
 describe('VetanOS Phase 2C — RLS Qualification, Leave RPC Guards & Signed Photo URLs', () => {
-  it('1. Eliminates all ambiguous unqualified correlated tenant_id/id references in RLS subqueries across all 9 migrations', () => {
+  it('1. Eliminates all ambiguous unqualified correlated tenant_id/id references in RLS subqueries across all migrations', () => {
     const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
-    assert.equal(files.length, 9);
+    assert.ok(files.length >= 10);
 
     for (const file of files) {
       const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');

@@ -1,5 +1,5 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { auditFailureResponse, errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { isValidIsoDate } from '../_shared/ist.ts';
 import {
   dateRangesOverlap,
@@ -156,7 +156,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (auditErr) {
     console.error('[upsertSalaryStructure] audit write failed:', auditErr);
-    return errorResponse('Salary structure saved, but required audit logging failed.', 500);
+    return auditFailureResponse('Salary structure save', 'salary_structures', structureId);
   }
 
   return jsonResponse(mapSalaryStructureRow(inserted));

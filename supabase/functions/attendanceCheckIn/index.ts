@@ -1,9 +1,8 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { auditFailureResponse, errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { getServerIstDate, getServerIstMinutesOfDay, mapAttendanceRow } from '../_shared/ist.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const preflight = handleCorsAndMethod(req);
   if (preflight) return preflight;
 
@@ -98,18 +97,23 @@ Deno.serve(async (req: Request) => {
     return errorResponse(safe.message, safe.status);
   }
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'ATTENDANCE_CHECK_IN',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'attendance_records',
-    targetResourceId: attendanceId,
-    targetEmployeeId: caller.employeeId,
-    metadata: { workDate, status, isLate },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'ATTENDANCE_CHECK_IN',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'attendance_records',
+      targetResourceId: attendanceId,
+      targetEmployeeId: caller.employeeId,
+      metadata: { workDate, status, isLate },
+    });
+  } catch (auditErr) {
+    console.error('[attendanceCheckIn] audit write failed:', auditErr);
+    return auditFailureResponse('Attendance check-in', 'attendance_records', attendanceId);
+  }
 
   return jsonResponse({ record: mapAttendanceRow(inserted), idempotentReplay: false });
 });

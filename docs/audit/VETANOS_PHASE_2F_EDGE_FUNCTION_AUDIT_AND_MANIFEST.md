@@ -89,3 +89,23 @@ All 43 functions require `verify_jwt = true` (default) and use runtime environme
 - `SUPABASE_SERVICE_ROLE_KEY`
 
 *(Provided automatically by Supabase Edge Runtime for project `tqphoygneegkuvrruxxf`; no custom third-party Edge Function secrets are required.)*
+
+
+---
+
+## 5. Phase 2F.1 Remediation Addendum (`fix/phase-2f1-edge-function-atomicity`)
+
+1. **Atomic Attendance Correction Review (`rpc_review_attendance_correction_atomic`):**
+   - Replaced multi-step status claim, `attendance_records` mutation, and `attendance_approval_history` write in `reviewAttendanceCorrection` with a single `SECURITY DEFINER` transaction-backed RPC (`20261217150000_phase_2f1_atomic_correction_and_activation_rpcs.sql`).
+   - Enforces `FOR UPDATE` row locking, tenant scope, `SELF_APPROVAL_PROHIBITED`, `MANAGER_SCOPE_VIOLATION`, `CORRECTION_ALREADY_DECIDED`, and transactional `audit_logs` insertion.
+2. **Atomic Employee Activation (`rpc_complete_employee_activation_atomic`):**
+   - Replaced separate `users`, `employees`, `invitations`, and `audit_logs` mutations in `completeEmployeeActivation` with a single transaction-backed RPC.
+   - Enforces `PLATFORM_ROLE_PROHIBITED` (`SUPER_ADMIN` blocked), `TENANT_INACTIVE`, `INVITATION_EMAIL_MISMATCH`, `EMPLOYEE_ALREADY_LINKED`, expiry handling, and transactional `audit_logs` insertion.
+3. **HTTP Method Enforcement & Audit Consistency:**
+   - Removed all duplicate legacy `if (req.method === 'OPTIONS')` branches across all 43 Edge Functions; every function invokes `handleCorsAndMethod(req)` as its first operation (`OPTIONS` -> `200`, `POST` -> auth, `GET/PUT/PATCH/DELETE` -> `405`).
+   - Standardized all 27 non-RPC-audit write handlers to return `auditFailureResponse(...)` (HTTP `500` with `committed: true`, `auditRecorded: false`, `targetResourceType`, `targetResourceId`, and `recoveryAction`) if `writeAuditLog` fails after commit.
+4. **Migration Reproducibility & Phase 2A Reconciliation:**
+   - The Phase 2A report (`b2c0a0e`) accurately noted that 17 foundational tables, `private.*` helpers, leave RPCs, and Storage policies were missing from Git at that point in time (only 5 migrations were tracked).
+   - Phase 2B (`f007309`) subsequently recovered all 4 foundational migrations (`20261214120000`–`20261214150000`), Phase 2D added the PostgreSQL 17 CI replay gate (`.github/workflows/postgres-migration-gate.yml`), and Phase 2F.1 adds the 10th migration (`20261217150000`). All 10 migrations are now tracked in `supabase/migrations/`.
+5. **Deno Runtime Validation (`supabase/functions/deno.json`):**
+   - Added `supabase/functions/deno.json` (`nodeModulesDir: "auto"`, `lib: ["deno.window"]`) and verified `deno check` (`48/48` files, `0` errors) and `deno test tests/deno/edgeFunctionBehavior.test.ts` (`9/9` passed).

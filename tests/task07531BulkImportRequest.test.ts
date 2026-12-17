@@ -42,7 +42,7 @@ describe('TASK 07.5.3.1: Employee Bulk Import Request, Atomicity & Security', ()
       path.resolve(process.cwd(), 'supabase/functions/bulkImportEmployees/index.ts'),
       'utf8'
     );
-    assert.match(fnSrc, /req\.method === 'OPTIONS'/);
+    assert.match(fnSrc, /handleCorsAndMethod\(req\)/);
     assert.match(fnSrc, /verifyCaller\(req\)/);
     assert.match(fnSrc, /isHrOrAdmin\(caller\.role\)/);
     assert.match(fnSrc, /EMPLOYEE_BULK_IMPORT_DENIED/);
@@ -81,6 +81,6 @@ describe('TASK 07.5.3.1: Employee Bulk Import Request, Atomicity & Security', ()
     assert.match(fnSrc, /existingCodes\.has\(employeeCode\)/);
     assert.match(fnSrc, /existingEmails\.has\(workEmail\)/);
     assert.match(fnSrc, /EMPLOYEE_BULK_IMPORTED/);
-    assert.match(fnSrc, /required audit logging failed/i);
+    assert.match(fnSrc, /required audit logging failed|auditFailureResponse/i);
   });
 });

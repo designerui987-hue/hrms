@@ -9,7 +9,7 @@ const FUNCTIONS_DIR = path.join(ROOT, 'supabase', 'functions');
 function getFunctionNames(): string[] {
   return fs
     .readdirSync(FUNCTIONS_DIR, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && d.name !== '_shared')
+    .filter((d) => d.isDirectory() && d.name !== '_shared' && d.name !== 'node_modules')
     .map((d) => d.name)
     .sort();
 }
@@ -29,15 +29,26 @@ describe('VetanOS Phase 2F — Edge Function Security & Staging Readiness', () =
     assert.doesNotMatch(config, /verify_jwt\s*=\s*false/, 'No function may disable verify_jwt without explicit justification');
   });
 
-  it('enforces handleCorsAndMethod (OPTIONS/POST) and verifyCaller (or verified auth) across all 43 functions', () => {
+  it('enforces handleCorsAndMethod (OPTIONS/POST) as first operation with no duplicate legacy OPTIONS branches', () => {
     const fnNames = getFunctionNames();
     for (const fn of fnNames) {
       const src = fs.readFileSync(path.join(FUNCTIONS_DIR, fn, 'index.ts'), 'utf8');
-      assert.match(src, /handleCorsAndMethod\(req\)/, `${fn} must use handleCorsAndMethod(req)`);
+      assert.match(
+        src,
+        /Deno\.serve\(async \(req: Request\) => \{\s*const preflight = handleCorsAndMethod\(req\);\s*if \(preflight\) return preflight;/,
+        `${fn} must invoke handleCorsAndMethod(req) as its first handler operation`
+      );
+      assert.doesNotMatch(
+        src,
+        /req\.method === 'OPTIONS'/,
+        `${fn} must not contain duplicate legacy OPTIONS branch`
+      );
       if (fn === 'completeEmployeeActivation') {
         assert.match(src, /authData\.user\.email_confirmed_at/, 'completeEmployeeActivation must require confirmed Auth user');
-        assert.match(src, /inv\.role === 'SUPER_ADMIN'/, 'completeEmployeeActivation must block SUPER_ADMIN activation');
-        assert.match(src, /\.from\('tenants'\)[\s\S]*tenant\.status !== 'ACTIVE'/, 'completeEmployeeActivation must verify tenant is ACTIVE');
+        assert.match(src, /rpc_complete_employee_activation_atomic/, 'completeEmployeeActivation must use atomic activation RPC');
+      } else if (fn === 'reviewAttendanceCorrection') {
+        assert.match(src, /verifyCaller\(req\)/, 'reviewAttendanceCorrection must call verifyCaller(req)');
+        assert.match(src, /rpc_review_attendance_correction_atomic/, 'reviewAttendanceCorrection must use atomic review RPC');
       } else {
         assert.match(src, /verifyCaller\(req\)/, `${fn} must call verifyCaller(req)`);
       }
@@ -63,12 +74,43 @@ describe('VetanOS Phase 2F — Edge Function Security & Staging Readiness', () =
     assert.doesNotMatch(payrollSrc, /role === 'SUPER_ADMIN'/, 'payrollMappers must not grant SUPER_ADMIN tenant payroll permissions');
   });
 
-  it('enforces atomic PENDING claim in reviewAttendanceCorrection before mutating attendance_records', () => {
-    const src = fs.readFileSync(path.join(FUNCTIONS_DIR, 'reviewAttendanceCorrection', 'index.ts'), 'utf8');
-    const claimIdx = src.indexOf(".eq('status', 'PENDING')");
-    const attMutateIdx = src.indexOf("from('attendance_records')");
-    assert.ok(claimIdx > -1, 'reviewAttendanceCorrection must filter update by status = PENDING');
-    assert.ok(attMutateIdx > -1 && claimIdx < attMutateIdx, 'atomic PENDING claim must occur before mutating attendance_records');
+  it('verifies atomic correction and activation RPCs in migration 20261217150000', () => {
+    const migPath = path.join(
+      ROOT,
+      'supabase',
+      'migrations',
+      '20261217150000_phase_2f1_atomic_correction_and_activation_rpcs.sql'
+    );
+    assert.ok(fs.existsSync(migPath), 'Phase 2F.1 atomic RPC migration must exist');
+    const sql = fs.readFileSync(migPath, 'utf8');
+
+    assert.match(sql, /create or replace function public\.rpc_review_attendance_correction_atomic/i);
+    assert.match(sql, /SELF_APPROVAL_PROHIBITED/);
+    assert.match(sql, /MANAGER_SCOPE_VIOLATION/);
+    assert.match(sql, /CORRECTION_ALREADY_DECIDED/);
+    assert.match(sql, /for update/i);
+
+    assert.match(sql, /create or replace function public\.rpc_complete_employee_activation_atomic/i);
+    assert.match(sql, /PLATFORM_ROLE_PROHIBITED/);
+    assert.match(sql, /TENANT_INACTIVE/);
+    assert.match(sql, /INVITATION_EMAIL_MISMATCH/);
+    assert.match(sql, /EMPLOYEE_ALREADY_LINKED/);
+    assert.match(sql, /grant execute on function public\.rpc_review_attendance_correction_atomic[\s\S]*to service_role/i);
+    assert.match(sql, /grant execute on function public\.rpc_complete_employee_activation_atomic[\s\S]*to service_role/i);
+  });
+
+  it('verifies every write handler uses either transactional RPC audit or auditFailureResponse', () => {
+    const fnNames = getFunctionNames();
+    for (const fn of fnNames) {
+      const src = fs.readFileSync(path.join(FUNCTIONS_DIR, fn, 'index.ts'), 'utf8');
+      if (src.includes('writeAuditLog(')) {
+        assert.match(
+          src,
+          /auditFailureResponse\(/,
+          `${fn} must return structured auditFailureResponse when writeAuditLog fails after commit`
+        );
+      }
+    }
   });
 
   it('hardens updateOwnPersonalProfile against path traversal and empty updates', () => {

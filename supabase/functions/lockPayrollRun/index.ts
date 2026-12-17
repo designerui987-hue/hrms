@@ -1,5 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
+  auditFailureResponse,
   errorResponse,
   handleCorsAndMethod,
   jsonResponse,
@@ -62,7 +63,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (auditErr) {
     console.error('[lockPayrollRun] audit write failed:', auditErr);
-    return errorResponse('Payroll locked, but required audit logging failed.', 500);
+    return auditFailureResponse('Payroll locking', 'payroll_runs', runId);
   }
 
   return jsonResponse(mapPayrollRunRow(updated as Record<string, unknown>));

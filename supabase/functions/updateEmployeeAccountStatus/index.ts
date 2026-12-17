@@ -1,5 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
+  auditFailureResponse,
   canCallerAssignRole,
   errorResponse,
   handleCorsAndMethod,
@@ -79,18 +80,23 @@ Deno.serve(async (req: Request) => {
     return errorResponse('Failed to update profile status.', 400);
   }
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'USER_ACCOUNT_STATUS_UPDATED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'users',
-    targetResourceId: targetUid,
-    targetEmployeeId: target.employee_id,
-    metadata: { previousStatus: target.status, nextStatus },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'USER_ACCOUNT_STATUS_UPDATED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'users',
+      targetResourceId: targetUid,
+      targetEmployeeId: target.employee_id,
+      metadata: { previousStatus: target.status, nextStatus },
+    });
+  } catch (auditErr) {
+    console.error('[updateEmployeeAccountStatus] audit write failed:', auditErr);
+    return auditFailureResponse('Account status update', 'users', targetUid);
+  }
 
   return jsonResponse({
     uid: target.uid,

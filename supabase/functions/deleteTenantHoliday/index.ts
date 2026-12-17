@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
+  auditFailureResponse,
   errorResponse,
   handleCorsAndMethod,
   isHrOrAdmin,
@@ -11,7 +11,6 @@ import {
 import { isValidIsoDate } from '../_shared/ist.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const preflight = handleCorsAndMethod(req);
   if (preflight) return preflight;
 
@@ -41,17 +40,22 @@ Deno.serve(async (req: Request) => {
 
   if (error) return errorResponse('Unable to delete holiday.', 400);
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'TENANT_HOLIDAY_DELETED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'tenant_holidays',
-    targetResourceId: `${caller.tenantId}__${date}`,
-    metadata: { date },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'TENANT_HOLIDAY_DELETED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'tenant_holidays',
+      targetResourceId: `${caller.tenantId}__${date}`,
+      metadata: { date },
+    });
+  } catch (auditErr) {
+    console.error('[deleteTenantHoliday] audit write failed:', auditErr);
+    return auditFailureResponse('Tenant holiday deletion', 'tenant_holidays', `${caller.tenantId}__${date}`);
+  }
 
   return jsonResponse({ deleted: true, date });
 });

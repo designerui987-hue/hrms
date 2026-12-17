@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
+  auditFailureResponse,
   errorResponse,
   handleCorsAndMethod,
   isHrOrAdmin,
@@ -12,7 +12,6 @@ import { isValidIsoDate } from '../_shared/ist.ts';
 import { mapHolidayRow } from '../_shared/leaveMappers.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const preflight = handleCorsAndMethod(req);
   if (preflight) return preflight;
 
@@ -59,17 +58,22 @@ Deno.serve(async (req: Request) => {
 
   if (upsertErr || !saved) return errorResponse('Unable to save holiday.', 400);
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'TENANT_HOLIDAY_UPSERTED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'tenant_holidays',
-    targetResourceId: holidayId,
-    metadata: { date, name, optional },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'TENANT_HOLIDAY_UPSERTED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'tenant_holidays',
+      targetResourceId: holidayId,
+      metadata: { date, name, optional },
+    });
+  } catch (auditErr) {
+    console.error('[upsertTenantHoliday] audit write failed:', auditErr);
+    return auditFailureResponse('Tenant holiday update', 'tenant_holidays', holidayId);
+  }
 
   return jsonResponse(mapHolidayRow(saved));
 });

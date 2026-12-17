@@ -1,5 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
+  auditFailureResponse,
   canCallerAssignRole,
   errorResponse,
   handleCorsAndMethod,
@@ -110,18 +111,23 @@ Deno.serve(async (req: Request) => {
     return errorResponse(safe.message, safe.status);
   }
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'EMPLOYEE_INVITED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'invitations',
-    targetResourceId: inviteRow.id,
-    targetEmployeeId: employeeId,
-    metadata: { assignedRole: role },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'EMPLOYEE_INVITED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'invitations',
+      targetResourceId: inviteRow.id,
+      targetEmployeeId: employeeId,
+      metadata: { assignedRole: role },
+    });
+  } catch (auditErr) {
+    console.error('[inviteEmployee] audit write failed:', auditErr);
+    return auditFailureResponse('Employee invitation', 'invitations', String(inviteRow.id));
+  }
 
   return jsonResponse(toDto(inviteRow as Record<string, unknown>));
 });

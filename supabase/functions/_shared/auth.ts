@@ -39,6 +39,42 @@ export function sanitizeDbError(
   if (/MAKER_CHECKER_VIOLATION/i.test(raw)) {
     return { message: 'Separation of duties violation: preparer/modifier cannot approve or reject this payroll run.', status: 403 };
   }
+  if (/SELF_APPROVAL_PROHIBITED/i.test(raw)) {
+    return { message: 'Self-approval of attendance corrections is prohibited.', status: 403 };
+  }
+  if (/MANAGER_SCOPE_VIOLATION/i.test(raw)) {
+    return { message: 'Managers can only review corrections for their direct reports.', status: 403 };
+  }
+  if (/UNAUTHORIZED_ROLE/i.test(raw)) {
+    return { message: 'Only Managers or HR/Tenant Administrators can review attendance corrections.', status: 403 };
+  }
+  if (/CORRECTION_ALREADY_DECIDED/i.test(raw)) {
+    return { message: 'Correction has already been reviewed.', status: 409 };
+  }
+  if (/INVALID_DECISION/i.test(raw)) {
+    return { message: 'decision must be APPROVED or REJECTED.', status: 400 };
+  }
+  if (/PLATFORM_ROLE_PROHIBITED/i.test(raw)) {
+    return { message: 'Platform Super Admin role cannot be activated via tenant invitation.', status: 403 };
+  }
+  if (/TENANT_INACTIVE/i.test(raw)) {
+    return { message: 'Tenant is inactive or suspended.', status: 403 };
+  }
+  if (/INVITATION_NOT_FOUND/i.test(raw)) {
+    return { message: 'No active invitation found for this email.', status: 404 };
+  }
+  if (/EMPLOYEE_NOT_FOUND/i.test(raw)) {
+    return { message: 'Invited employee record not found in tenant.', status: 404 };
+  }
+  if (/INVITATION_EMAIL_MISMATCH/i.test(raw)) {
+    return { message: 'Invitation email does not match employee record.', status: 403 };
+  }
+  if (/EMPLOYEE_ALREADY_LINKED|USER_EMAIL_ALREADY_ACTIVE/i.test(raw)) {
+    return { message: 'This employee account has already been activated.', status: 409 };
+  }
+  if (/INVALID_ACTIVATION_IDENTITY/i.test(raw)) {
+    return { message: 'Verified authentication is required for activation.', status: 401 };
+  }
   if (/INVALID_STAGE/i.test(raw)) {
     return { message: 'Operation is not permitted in the current payroll stage.', status: 409 };
   }
@@ -64,6 +100,24 @@ export function sanitizeDbError(
     return { message: 'Date range overlaps with an existing record.', status: 409 };
   }
   return { message: fallbackMessage, status: fallbackStatus };
+}
+
+export function auditFailureResponse(
+  operationLabel: string,
+  targetResourceType: string,
+  targetResourceId: string
+): Response {
+  return jsonResponse(
+    {
+      error: `${operationLabel} committed, but required audit logging failed.`,
+      committed: true,
+      auditRecorded: false,
+      targetResourceType,
+      targetResourceId,
+      recoveryAction: 'Verify the committed record and record a manual compliance/audit reconciliation note.',
+    },
+    500
+  );
 }
 
 export type RoleCode =

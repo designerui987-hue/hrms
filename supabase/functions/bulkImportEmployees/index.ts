@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
+  auditFailureResponse,
   errorResponse,
   handleCorsAndMethod,
   isHrOrAdmin,
@@ -34,9 +34,6 @@ const VALID_EMP_TYPES = new Set(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN']
 const VALID_EMP_STATUSES = new Set(['ACTIVE', 'ON_LEAVE', 'INACTIVE', 'EXITED']);
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
   const preflight = handleCorsAndMethod(req);
   if (preflight) return preflight;
 
@@ -296,7 +293,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (auditErr) {
     console.error('[bulkImportEmployees] audit write failed:', auditErr);
-    return errorResponse('Employee bulk import committed, but required audit logging failed.', 500);
+    return auditFailureResponse('Employee bulk import', 'employee_import_batches', String(resultObj.batchId ?? 'batch'));
   }
 
   return jsonResponse({

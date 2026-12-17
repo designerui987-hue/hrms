@@ -1,6 +1,6 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
+  auditFailureResponse,
   errorResponse,
   handleCorsAndMethod,
   isHrOrAdmin,
@@ -12,7 +12,6 @@ import {
 import { mapLeaveBalanceRow } from '../_shared/leaveMappers.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   const preflight = handleCorsAndMethod(req);
   if (preflight) return preflight;
 
@@ -109,18 +108,23 @@ Deno.serve(async (req: Request) => {
     actor_uid: caller.uid,
   });
 
-  await writeAuditLog(adminClient, {
-    tenantId: caller.tenantId,
-    eventType: 'LEAVE_ENTITLEMENT_UPSERTED',
-    outcome: 'SUCCESS',
-    actorUid: caller.uid,
-    actorRole: caller.role,
-    actorEmployeeId: caller.employeeId,
-    targetResourceType: 'leave_balances',
-    targetResourceId: balanceId,
-    targetEmployeeId: employeeId,
-    metadata: { leaveYear },
-  });
+  try {
+    await writeAuditLog(adminClient, {
+      tenantId: caller.tenantId,
+      eventType: 'LEAVE_ENTITLEMENT_UPSERTED',
+      outcome: 'SUCCESS',
+      actorUid: caller.uid,
+      actorRole: caller.role,
+      actorEmployeeId: caller.employeeId,
+      targetResourceType: 'leave_balances',
+      targetResourceId: balanceId,
+      targetEmployeeId: employeeId,
+      metadata: { leaveYear },
+    });
+  } catch (auditErr) {
+    console.error('[upsertLeaveEntitlement] audit write failed:', auditErr);
+    return auditFailureResponse('Leave entitlement update', 'leave_balances', balanceId);
+  }
 
   return jsonResponse({ balance: mapLeaveBalanceRow(saved) });
 });

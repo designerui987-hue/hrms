@@ -169,7 +169,7 @@ describe('TASK 07.5.3: Payroll Security & Backend Remediation', () => {
         path.resolve(process.cwd(), `supabase/functions/${fn}/index.ts`),
         'utf8'
       );
-      assert.match(src, /required audit logging failed/i, `${fn} must surface audit logging failures`);
+      assert.match(src, /required audit logging failed|auditFailureResponse/i, `${fn} must surface audit logging failures`);
     }
   });
 });

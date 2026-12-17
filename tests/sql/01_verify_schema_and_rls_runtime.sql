@@ -273,6 +273,63 @@ begin
 
   v_run := public.rpc_review_payroll_run('tenant-a', 'run_a_2026_12', u_pay_rev_a, 'PAYROLL_REVIEWER', 'APPROVED', 'Verified');
   if v_run.stage <> 'REVIEWED' then raise exception 'PAYROLL_RPC_FAIL: Expected REVIEWED'; end if;
+
+  -- 8. Phase 2F.1 Atomic Attendance Correction Review RPC tests
+  insert into public.attendance_corrections (
+    correction_id, attendance_id, tenant_id, employee_id, requester_uid, work_date,
+    original_snapshot, requested_check_in_at, requested_check_out_at, requested_status, reason, status
+  ) values (
+    'corr_a1_1', 'tenant-a__EMP_1__2026-12-10', 'tenant-a', 'EMP_1', u_emp_a1, '2026-12-10',
+    '{}'::jsonb, '2026-12-10T04:00:00Z'::timestamptz, '2026-12-10T12:30:00Z'::timestamptz, 'PRESENT', 'Forgot punch', 'PENDING'
+  );
+
+  -- Self-approval must fail
+  begin
+    perform public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_1', u_emp_a1, 'EMP_1', 'HR_ADMIN', 'APPROVED', 'Self');
+    raise exception 'ATT_CORR_RPC_FAIL: Self-approval succeeded';
+  exception when others then
+    if sqlerrm not like '%SELF_APPROVAL_PROHIBITED%' then raise; end if;
+  end;
+
+  -- Non-direct-report manager must fail
+  begin
+    perform public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_1', u_emp_a2, 'EMP_2', 'MANAGER', 'APPROVED', 'Out of scope');
+    raise exception 'ATT_CORR_RPC_FAIL: Manager out-of-scope succeeded';
+  exception when others then
+    if sqlerrm not like '%MANAGER_SCOPE_VIOLATION%' then raise; end if;
+  end;
+
+  -- Direct manager approves atomically (updates correction, attendance_records, history, audit_logs)
+  v_res := public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_1', u_mgr_a, 'MGR_A', 'MANAGER', 'APPROVED', 'Approved');
+  if v_res ->> 'status' <> 'APPROVED' then raise exception 'ATT_CORR_RPC_FAIL: Expected APPROVED'; end if;
+
+  -- Duplicate / simultaneous review must fail with CORRECTION_ALREADY_DECIDED
+  begin
+    perform public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_1', u_hr_a, 'HR_A', 'HR_ADMIN', 'REJECTED', 'Race');
+    raise exception 'ATT_CORR_RPC_FAIL: Duplicate review succeeded';
+  exception when others then
+    if sqlerrm not like '%CORRECTION_ALREADY_DECIDED%' then raise; end if;
+  end;
+
+  -- 9. Phase 2F.1 Atomic Employee Activation RPC tests
+  insert into public.employees (tenant_id, employee_id, first_name, last_name, display_name, work_email, department, designation, joining_date, employment_type, employment_status, work_location)
+  values ('tenant-a', 'EMP_INV_1', 'Inv', 'User', 'Inv User', 'inv1@tenant-a.test', 'Eng', 'Dev', '2026-01-01', 'FULL_TIME', 'ACTIVE', 'Bengaluru');
+
+  insert into public.invitations (tenant_id, employee_id, email, role, status, expires_at)
+  values ('tenant-a', 'EMP_INV_1', 'inv1@tenant-a.test', 'EMPLOYEE', 'INVITED', now() + interval '3 days');
+
+  insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000099', 'inv1@tenant-a.test');
+
+  v_res := public.rpc_complete_employee_activation_atomic('00000000-0000-0000-0000-000000000099', 'inv1@tenant-a.test');
+  if (v_res ->> 'activated')::boolean <> true then raise exception 'ACTIVATE_RPC_FAIL: Expected activated=true'; end if;
+
+  -- Re-invoking with a different UID for the same email must fail (invitation already ACCEPTED)
+  begin
+    perform public.rpc_complete_employee_activation_atomic('00000000-0000-0000-0000-000000000098', 'inv1@tenant-a.test');
+    raise exception 'ACTIVATE_RPC_FAIL: Invitation reuse succeeded';
+  exception when others then
+    if sqlerrm not like '%USER_EMAIL_ALREADY_ACTIVE%' and sqlerrm not like '%INVITATION_NOT_FOUND%' then raise; end if;
+  end;
 end $$;
 
 rollback;

@@ -291,25 +291,76 @@ begin
     if sqlerrm not like '%SELF_APPROVAL_PROHIBITED%' then raise; end if;
   end;
 
-  -- Non-direct-report manager must fail
+  -- Non-direct-report manager (EMPX1) must fail
   begin
-    perform public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_1', u_emp_a2, 'EMP_2', 'MANAGER', 'APPROVED', 'Out of scope');
+    perform public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_1', u_emp_a2, 'EMPX1', 'MANAGER', 'APPROVED', 'Out of scope');
     raise exception 'ATT_CORR_RPC_FAIL: Manager out-of-scope succeeded';
   exception when others then
     if sqlerrm not like '%MANAGER_SCOPE_VIOLATION%' then raise; end if;
   end;
 
-  -- Direct manager approves atomically (updates correction, attendance_records, history, audit_logs)
-  v_res := public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_1', u_mgr_a, 'MGR_A', 'MANAGER', 'APPROVED', 'Approved');
+  -- Cross-tenant manager (EMP-B1 from tenant-b) must fail
+  begin
+    perform public.rpc_review_attendance_correction_atomic('tenant-b', 'corr_a1_1', u_emp_b1, 'EMP-B1', 'MANAGER', 'APPROVED', 'Cross-tenant');
+    raise exception 'ATT_CORR_RPC_FAIL: Cross-tenant review succeeded';
+  exception when others then
+    if sqlerrm not like '%NOT_FOUND%' then raise; end if;
+  end;
+
+  -- Direct manager (EMP-MGR) approves atomically (updates correction, attendance_records, history, audit_logs)
+  v_res := public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_1', u_mgr_a, 'EMP-MGR', 'MANAGER', 'APPROVED', 'Approved');
   if v_res ->> 'status' <> 'APPROVED' then raise exception 'ATT_CORR_RPC_FAIL: Expected APPROVED'; end if;
+
+  -- Verify attendance_records, attendance_approval_history, and audit_logs were all updated atomically
+  select count(*) into v_cnt from public.attendance_records where tenant_id = 'tenant-a' and employee_id = 'EMP_1' and work_date = '2026-12-10' and latest_correction_status = 'APPROVED';
+  if v_cnt <> 1 then raise exception 'ATT_CORR_RPC_FAIL: Expected attendance_records updated'; end if;
+  select count(*) into v_cnt from public.attendance_approval_history where tenant_id = 'tenant-a' and correction_id = 'corr_a1_1' and action = 'APPROVED';
+  if v_cnt <> 1 then raise exception 'ATT_CORR_RPC_FAIL: Expected attendance_approval_history row'; end if;
+  select count(*) into v_cnt from public.audit_logs where tenant_id = 'tenant-a' and target_resource_id = 'corr_a1_1' and event_type = 'ATTENDANCE_CORRECTION_APPROVED';
+  if v_cnt <> 1 then raise exception 'ATT_CORR_RPC_FAIL: Expected audit_logs row'; end if;
 
   -- Duplicate / simultaneous review must fail with CORRECTION_ALREADY_DECIDED
   begin
-    perform public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_1', u_hr_a, 'HR_A', 'HR_ADMIN', 'REJECTED', 'Race');
+    perform public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_1', u_hr_a, 'EMP-HR', 'HR_ADMIN', 'REJECTED', 'Race');
     raise exception 'ATT_CORR_RPC_FAIL: Duplicate review succeeded';
   exception when others then
     if sqlerrm not like '%CORRECTION_ALREADY_DECIDED%' then raise; end if;
   end;
+
+  -- Rollback test: if audit_logs insert fails, correction status and attendance_records must roll back
+  insert into public.attendance_corrections (
+    correction_id, attendance_id, tenant_id, employee_id, requester_uid, work_date,
+    original_snapshot, requested_check_in_at, requested_check_out_at, requested_status, reason, status
+  ) values (
+    'corr_a1_rb', 'tenant-a__EMP_1__2026-12-11', 'tenant-a', 'EMP_1', u_emp_a1, '2026-12-11',
+    '{}'::jsonb, '2026-12-11T04:00:00Z'::timestamptz, '2026-12-11T12:30:00Z'::timestamptz, 'PRESENT', 'Rollback test', 'PENDING'
+  );
+
+  execute $trig$
+    create or replace function pg_temp.fail_audit_once() returns trigger language plpgsql as $fn$
+    begin
+      if new.target_resource_id = 'corr_a1_rb' then
+        raise exception 'SIMULATED_AUDIT_FAILURE';
+      end if;
+      return new;
+    end $fn$;
+  $trig$;
+  execute 'create trigger trg_fail_audit_rb before insert on public.audit_logs for each row execute function pg_temp.fail_audit_once()';
+
+  begin
+    perform public.rpc_review_attendance_correction_atomic('tenant-a', 'corr_a1_rb', u_mgr_a, 'EMP-MGR', 'MANAGER', 'APPROVED', 'Should rollback');
+    raise exception 'ATT_CORR_RPC_FAIL: Expected SIMULATED_AUDIT_FAILURE';
+  exception when others then
+    if sqlerrm not like '%SIMULATED_AUDIT_FAILURE%' then raise; end if;
+  end;
+
+  execute 'drop trigger trg_fail_audit_rb on public.audit_logs';
+
+  -- Confirm correction is still PENDING and no attendance_records row was created for 2026-12-11
+  select count(*) into v_cnt from public.attendance_corrections where correction_id = 'corr_a1_rb' and status = 'PENDING';
+  if v_cnt <> 1 then raise exception 'ATT_CORR_RPC_FAIL: Correction status did not roll back to PENDING'; end if;
+  select count(*) into v_cnt from public.attendance_records where tenant_id = 'tenant-a' and employee_id = 'EMP_1' and work_date = '2026-12-11';
+  if v_cnt <> 0 then raise exception 'ATT_CORR_RPC_FAIL: Attendance record was not rolled back'; end if;
 
   -- 9. Phase 2F.1 Atomic Employee Activation RPC tests
   insert into public.employees (tenant_id, employee_id, first_name, last_name, display_name, work_email, department, designation, joining_date, employment_type, employment_status, work_location)

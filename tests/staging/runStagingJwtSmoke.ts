@@ -26,13 +26,15 @@ function main(): Promise<void> {
   }
 
   return runStagingJwtSmokeSuite(config).then((summary) => {
-    console.log(`\n=== VetanOS Staging Real-JWT Edge Function Smoke Report (Project: ${summary.projectRef}) ===`);
+    console.log(
+      `\n=== VetanOS Staging [${summary.suiteType}] Report (Project: ${summary.projectRef}) ===`
+    );
     for (const r of summary.results) {
       const tag = r.status === 'PASS' ? 'PASS' : r.status === 'SKIPPED' ? 'SKIP' : `FAIL/${r.category}`;
       console.log(`[${tag}] ${r.name} — ${r.detail}`);
     }
     console.log(
-      `\nSummary: passed=${summary.passed} failed=${summary.failed} skipped=${summary.skipped} infraFailures=${summary.infrastructureFailures} authzFailures=${summary.authorizationFailures}`
+      `\nSummary: passed=${summary.passed} failed=${summary.failed} skipped=${summary.skipped} infraFailures=${summary.infrastructureFailures} authzFailures=${summary.authorizationFailures} cleanupFailures=${summary.cleanupFailures}`
     );
     if (summary.failed > 0) {
       process.exit(1);

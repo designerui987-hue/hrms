@@ -337,13 +337,13 @@ begin
   );
 
   execute $trig$
-    create or replace function pg_temp.fail_audit_once() returns trigger language plpgsql as $$
+    create or replace function pg_temp.fail_audit_once() returns trigger language plpgsql as $fn$
     begin
       if new.target_resource_id = 'corr_a1_rb' then
         raise exception 'SIMULATED_AUDIT_FAILURE';
       end if;
       return new;
-    end $$;
+    end $fn$;
   $trig$;
   execute 'create trigger trg_fail_audit_rb before insert on public.audit_logs for each row execute function pg_temp.fail_audit_once()';
 

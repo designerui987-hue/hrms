@@ -1,6 +1,54 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { errorResponse, handleCorsAndMethod, isHrOrAdmin, jsonResponse, verifyCaller, type VerifiedCaller } from '../_shared/auth.ts';
-import { paginateKeysetRows, parseKeysetCursor, quotePostgrestValue } from '../_shared/keysetCursor.ts';
+import {
+  escapePostgrestIlikePattern,
+  type KeysetSortKind,
+  paginateKeysetRows,
+  parseKeysetCursor,
+  quotePostgrestValue,
+} from '../_shared/keysetCursor.ts';
+
+type EmployeeSortField = 'name_asc' | 'name_desc' | 'id_asc' | 'joining_desc';
+
+const SORT_CONFIG: Record<
+  EmployeeSortField,
+  {
+    column: string;
+    ascending: boolean;
+    cursorKind: KeysetSortKind;
+    op: 'gt' | 'lt';
+    getSortValue: (row: Record<string, unknown>) => string;
+  }
+> = {
+  name_asc: {
+    column: 'display_name',
+    ascending: true,
+    cursorKind: 'text',
+    op: 'gt',
+    getSortValue: (r) => String(r.display_name ?? ''),
+  },
+  name_desc: {
+    column: 'display_name',
+    ascending: false,
+    cursorKind: 'text',
+    op: 'lt',
+    getSortValue: (r) => String(r.display_name ?? ''),
+  },
+  id_asc: {
+    column: 'employee_id',
+    ascending: true,
+    cursorKind: 'text',
+    op: 'gt',
+    getSortValue: (r) => String(r.employee_id ?? ''),
+  },
+  joining_desc: {
+    column: 'joining_date',
+    ascending: false,
+    cursorKind: 'iso_date',
+    op: 'lt',
+    getSortValue: (r) => String(r.joining_date ?? ''),
+  },
+};
 
 function toDto(row: Record<string, unknown>, caller: VerifiedCaller) {
   const isHr = isHrOrAdmin(caller.role) || caller.role === 'HR_EXECUTIVE';
@@ -67,6 +115,26 @@ Deno.serve(async (req: Request) => {
       ? body.employmentStatus
       : null;
 
+  let search = '';
+  if (body.search !== undefined && body.search !== null) {
+    if (typeof body.search !== 'string') {
+      return errorResponse('Invalid search parameter.', 400);
+    }
+    search = body.search.trim();
+    if (search.length > 120) {
+      return errorResponse('Search query exceeds maximum length of 120 characters.', 400);
+    }
+  }
+
+  let sortField: EmployeeSortField = 'name_asc';
+  if (body.sort !== undefined && body.sort !== null && String(body.sort).trim() !== '') {
+    if (typeof body.sort !== 'string' || !(body.sort in SORT_CONFIG)) {
+      return errorResponse('Invalid sort parameter.', 400);
+    }
+    sortField = body.sort as EmployeeSortField;
+  }
+  const sortCfg = SORT_CONFIG[sortField];
+
   let scope: 'organization' | 'team' | 'self' = 'self';
   if (
     isHrOrAdmin(caller.role) ||
@@ -83,8 +151,8 @@ Deno.serve(async (req: Request) => {
     .from('employees')
     .select('*')
     .eq('tenant_id', caller.tenantId)
-    .order('display_name', { ascending: true })
-    .order('id', { ascending: true })
+    .order(sortCfg.column, { ascending: sortCfg.ascending })
+    .order('id', { ascending: sortCfg.ascending })
     .limit(pageSize + 1);
 
   if (scope === 'self') {
@@ -95,13 +163,19 @@ Deno.serve(async (req: Request) => {
 
   if (department) query = query.eq('department', department);
   if (employmentStatus) query = query.eq('employment_status', employmentStatus);
+  if (search) {
+    const pattern = quotePostgrestValue(`%${escapePostgrestIlikePattern(search)}%`);
+    query = query.or(
+      `display_name.ilike.${pattern},employee_id.ilike.${pattern},work_email.ilike.${pattern},designation.ilike.${pattern},department.ilike.${pattern}`
+    );
+  }
 
   if (body.cursor !== undefined && body.cursor !== null && String(body.cursor).trim() !== '') {
-    const parsed = parseKeysetCursor(body.cursor, 'text');
+    const parsed = parseKeysetCursor(body.cursor, sortCfg.cursorKind, sortField);
     if (!parsed.ok) return errorResponse(parsed.error, 400);
-    const quotedName = quotePostgrestValue(parsed.cursor.sortValue);
+    const quotedVal = quotePostgrestValue(parsed.cursor.sortValue);
     query = query.or(
-      `display_name.gt.${quotedName},and(display_name.eq.${quotedName},id.gt.${parsed.cursor.id})`
+      `${sortCfg.column}.${sortCfg.op}.${quotedVal},and(${sortCfg.column}.eq.${quotedVal},id.${sortCfg.op}.${parsed.cursor.id})`
     );
   }
 
@@ -109,7 +183,7 @@ Deno.serve(async (req: Request) => {
   if (error) return errorResponse('Unable to list employees.', 400);
 
   const rows = (data ?? []) as Array<Record<string, unknown> & { id: string }>;
-  const { items, nextCursor, hasMore } = paginateKeysetRows(rows, pageSize, (r) => String(r.display_name ?? ''));
+  const { items, nextCursor, hasMore } = paginateKeysetRows(rows, pageSize, sortCfg.getSortValue, sortField);
 
   return jsonResponse({
     employees: items.map((row) => toDto(row, caller)),

@@ -151,3 +151,21 @@
 - **`mapCorrectionRow` & `listAttendanceCorrections`:** Implemented role- and status-aware projections: HR and `self` receive `reviewReason`, `originalSnapshot`, and `appliedSnapshot`; `MANAGER` on non-self rows receives `originalSnapshot` only while `status === 'PENDING'` (for review) and never sees `reviewReason` or `appliedSnapshot`.
 - **`mapLeaveBalanceRow` & `mapHolidayRow`:** Removed `updatedByUid` and `createdByUid` internal Auth UIDs from client-facing DTOs.
 - **`EmployeeDirectoryDto` (`src/services/employeeMasterService.ts`):** Removed obsolete `userUid` and `photoPath` fields and made `managerId?: string | null` optional.
+
+
+---
+
+## 8. Phase 2F.6.5 UI/Pagination Integration & Staging Preflight (`fix/phase-2f65-batch1a-ui-preflight`)
+- **Account Link UI Semantics (`src/components/live/LiveEmployeeDirectoryPanel.tsx`):**
+  - Added `getAccountLinkDisplay(accountLinked, uninvitedLabel)` so `accountLinked === true` renders `LINKED`, `accountLinked === false` renders `UNINVITED` / `NOT INVITED`, and `accountLinked === undefined` (omitted for `MANAGER` and payroll roles) renders a neutral `RESTRICTED` badge instead of `UNINVITED`.
+  - Gated the invitation CTA strictly on `selected.accountLinked === false && canInvite && onNavigateToInvitations`.
+- **Server-Side Search, Filtering & Multi-Sort Keyset Pagination (`listEmployees/index.ts`, `_shared/keysetCursor.ts`, `employeeMasterService.ts`, `LiveEmployeeDirectoryPanel.tsx`):**
+  - `listEmployees` now accepts `search`, `department`, `employmentStatus`, and `sort` (`name_asc`, `name_desc`, `id_asc`, `joining_desc`), returning HTTP `400` on invalid `sort`, invalid/oversized `search` (`> 120` chars), or mismatched/malformed cursors.
+  - Added `escapePostgrestIlikePattern` + `quotePostgrestValue` to neutralize `%`, `_`, `\`, `"`, `,`, and `()` in PostgREST `ilike` search filters.
+  - Keyset cursors encode `{ v: 1, s, i, m: sort }` and enforce `(sortColumn, id)` tie-breaking in matching `ASC`/`DESC` direction so pagination cannot duplicate or skip rows.
+  - `LiveEmployeeDirectoryPanel.tsx` resets `nextCursor`/`hasMore` and reloads page 1 from the server whenever `debouncedQuery`, `deptFilter`, `statusFilter`, or `sortBy` changes.
+- **Read-Only Staging Preflight (`tqphoygneegkuvrruxxf` — `VetanOS HRMS Staging`, `ap-south-1`):**
+  - Project status: `ACTIVE_HEALTHY` (PostgreSQL `17.12.0.009`); 11 migrations applied; all 24 `public` tables have `rls_enabled = true`.
+  - `public.users` in `vetanos-staging-test`: 5 `ACTIVE` synthetic accounts (`EMPLOYEE`, `HR_ADMIN`, `MANAGER`, `PAYROLL_ADMIN`, `TENANT_ADMIN`).
+  - Local `.env.staging.test`: present, gitignored, URL and tenant ID valid, all 6 required secrets `SET`, **but authenticated preflight is `BLOCKED`** because the 5 synthetic account passwords are not distinct (`distinctPasswords: false`) and do not meet minimum strength (`allStrongMin12: false`); no live sign-in was attempted.
+  - Optional fixtures (`STAGING_CROSS_TENANT_*`, `STAGING_INACTIVE_EMAIL`, `STAGING_EXPIRED_JWT`, `STAGING_PAYROLL_REVIEWER_EMAIL`): not configured.

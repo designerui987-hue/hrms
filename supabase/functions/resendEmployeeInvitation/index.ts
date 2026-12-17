@@ -1,7 +1,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
   verifyCaller,
@@ -9,9 +9,8 @@ import {
 } from '../_shared/auth.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -60,7 +59,7 @@ Deno.serve(async (req: Request) => {
     .select('*')
     .single();
 
-  if (updErr || !updated) return errorResponse(updErr?.message || 'Unable to resend invitation.', 400);
+  if (updErr || !updated) return errorResponse('Unable to resend invitation.', 400);
 
   await writeAuditLog(adminClient, {
     tenantId: caller.tenantId,

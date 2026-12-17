@@ -1,17 +1,17 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
+  sanitizeDbError,
   verifyCaller,
   writeAuditLog,
 } from '../_shared/auth.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -79,8 +79,8 @@ Deno.serve(async (req: Request) => {
     .single();
 
   if (insErr || !row) {
-    const isDup = /duplicate|unique/i.test(insErr?.message ?? '');
-    return errorResponse(insErr?.message || 'Failed to create employee.', isDup ? 409 : 400);
+    const safe = sanitizeDbError(insErr, 'Failed to create employee.');
+    return errorResponse(safe.message, safe.status);
   }
 
   await writeAuditLog(adminClient, {

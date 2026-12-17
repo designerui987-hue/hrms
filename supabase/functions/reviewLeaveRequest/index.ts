@@ -2,8 +2,10 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
   corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
+  sanitizeDbError,
   verifyCaller,
   writeAuditLog,
 } from '../_shared/auth.ts';
@@ -11,6 +13,8 @@ import { mapLeaveBalanceRow, mapLeaveRequestRow } from '../_shared/leaveMappers.
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -71,11 +75,8 @@ Deno.serve(async (req: Request) => {
   });
 
   if (rpcErr || !rpcRes) {
-    const msg = rpcErr?.message ?? 'Unable to review leave request.';
-    if (msg.includes('INVALID_LEAVE_STATE_TRANSITION')) {
-      return errorResponse('Leave request has already been decided or cancelled.', 409);
-    }
-    return errorResponse(msg, 400);
+    const safe = sanitizeDbError(rpcErr, 'Unable to review leave request.');
+    return errorResponse(safe.message, safe.status);
   }
 
   const reqDto = mapLeaveRequestRow(rpcRes.request as Record<string, unknown>);

@@ -1,16 +1,15 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   jsonResponse,
   verifyCaller,
 } from '../_shared/auth.ts';
 import { canViewAllPayrollRole, mapPayrollRunRow } from '../_shared/payrollMappers.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;

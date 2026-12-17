@@ -1,7 +1,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isTenantOwnerOrAdmin,
   jsonResponse,
   verifyCaller,
@@ -25,9 +25,8 @@ function toDto(row: Record<string, unknown>) {
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -78,7 +77,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const { data, error } = await query;
-  if (error) return errorResponse(error.message || 'Unable to load audit logs.', 400);
+  if (error) return errorResponse('Unable to load audit logs.', 400);
 
   const rows = (data ?? []) as Array<Record<string, unknown> & { occurred_at: string; event_id: string }>;
   const { items, nextCursor, hasMore } = paginateAuditRows(rows, pageSize);

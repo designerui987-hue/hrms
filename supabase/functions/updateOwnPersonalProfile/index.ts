@@ -1,10 +1,9 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { errorResponse, handleCorsAndMethod, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -20,7 +19,13 @@ Deno.serve(async (req: Request) => {
   const photoPath = typeof body.photoPath === 'string' && body.photoPath.trim() ? body.photoPath.trim() : null;
   if (photoPath) {
     const expectedPrefix = `tenants/${caller.tenantId}/employees/${caller.employeeId}/profile/`;
-    if (!photoPath.startsWith(expectedPrefix) || photoPath.includes('..')) {
+    if (
+      !photoPath.startsWith(expectedPrefix) ||
+      photoPath.includes('..') ||
+      photoPath.includes('\\') ||
+      photoPath.includes('%') ||
+      photoPath.includes('\0')
+    ) {
       return errorResponse('Unauthorized profile photo path.', 403);
     }
   }
@@ -32,6 +37,10 @@ Deno.serve(async (req: Request) => {
   if ('emergencyContact' in body) patch.emergency_contact = body.emergencyContact ? String(body.emergencyContact).trim().slice(0, 120) : null;
   if ('photoPath' in body) patch.photo_path = photoPath;
 
+  if (Object.keys(patch).length === 0) {
+    return errorResponse('No valid profile fields provided for update.', 400);
+  }
+
   const { data: updated, error: updErr } = await adminClient
     .from('employees')
     .update(patch)
@@ -41,7 +50,7 @@ Deno.serve(async (req: Request) => {
     .maybeSingle();
 
   if (updErr || !updated) {
-    return errorResponse(updErr?.message || 'Employee profile not found for self-update.', 404);
+    return errorResponse('Employee profile not found for self-update.', 404);
   }
 
   await writeAuditLog(adminClient, {

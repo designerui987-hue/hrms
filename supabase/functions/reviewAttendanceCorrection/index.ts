@@ -2,6 +2,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
   corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
   verifyCaller,
@@ -11,6 +12,8 @@ import { mapCorrectionRow } from '../_shared/ist.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -76,7 +79,29 @@ Deno.serve(async (req: Request) => {
       attendanceStatus: corr.requested_status,
       checkInState: 'CHECKED_OUT',
     };
+  }
 
+  // Atomically claim PENDING status before mutating attendance_records to prevent TOCTOU races
+  const { data: updated, error: updErr } = await adminClient
+    .from('attendance_corrections')
+    .update({
+      status: decision,
+      reviewed_by_uid: caller.uid,
+      reviewed_by_role: caller.role,
+      reviewed_at: new Date().toISOString(),
+      review_reason: reviewReason,
+      applied_snapshot: appliedSnapshot,
+    })
+    .eq('id', corr.id)
+    .eq('tenant_id', caller.tenantId)
+    .eq('status', 'PENDING')
+    .select('*')
+    .maybeSingle();
+
+  if (updErr) return errorResponse('Unable to update attendance correction.', 500);
+  if (!updated) return errorResponse('Correction has already been reviewed.', 409);
+
+  if (decision === 'APPROVED' && appliedSnapshot) {
     const { data: existingAtt } = await adminClient
       .from('attendance_records')
       .select('id')
@@ -85,12 +110,12 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     if (existingAtt) {
-      await adminClient
+      const { error: attUpdErr } = await adminClient
         .from('attendance_records')
         .update({
           check_in_at: corr.requested_check_in_at,
           check_out_at: corr.requested_check_out_at,
-          worked_minutes: workedMinutes,
+          worked_minutes: appliedSnapshot.workedMinutes,
           attendance_status: corr.requested_status,
           check_in_state: 'CHECKED_OUT',
           source: 'CORRECTION_APPROVED',
@@ -98,9 +123,11 @@ Deno.serve(async (req: Request) => {
           latest_correction_status: 'APPROVED',
           updated_by_uid: caller.uid,
         })
-        .eq('id', existingAtt.id);
+        .eq('id', existingAtt.id)
+        .eq('tenant_id', caller.tenantId);
+      if (attUpdErr) return errorResponse('Correction claimed, but failed to update attendance record.', 500);
     } else {
-      await adminClient.from('attendance_records').insert({
+      const { error: attInsErr } = await adminClient.from('attendance_records').insert({
         attendance_id: corr.attendance_id,
         tenant_id: caller.tenantId,
         employee_id: corr.employee_id,
@@ -108,7 +135,7 @@ Deno.serve(async (req: Request) => {
         work_date: corr.work_date,
         check_in_at: corr.requested_check_in_at,
         check_out_at: corr.requested_check_out_at,
-        worked_minutes: workedMinutes,
+        worked_minutes: appliedSnapshot.workedMinutes,
         attendance_status: corr.requested_status,
         check_in_state: 'CHECKED_OUT',
         source: 'CORRECTION_APPROVED',
@@ -117,6 +144,7 @@ Deno.serve(async (req: Request) => {
         created_by_uid: caller.uid,
         updated_by_uid: caller.uid,
       });
+      if (attInsErr) return errorResponse('Correction claimed, but failed to insert attendance record.', 500);
     }
   } else {
     await adminClient
@@ -129,22 +157,6 @@ Deno.serve(async (req: Request) => {
       .eq('tenant_id', caller.tenantId)
       .eq('attendance_id', corr.attendance_id);
   }
-
-  const { data: updated, error: updErr } = await adminClient
-    .from('attendance_corrections')
-    .update({
-      status: decision,
-      reviewed_by_uid: caller.uid,
-      reviewed_by_role: caller.role,
-      reviewed_at: new Date().toISOString(),
-      review_reason: reviewReason,
-      applied_snapshot: appliedSnapshot,
-    })
-    .eq('id', corr.id)
-    .select('*')
-    .single();
-
-  if (updErr || !updated) return errorResponse(updErr?.message || 'Unable to update correction.', 400);
 
   await adminClient.from('attendance_approval_history').insert({
     tenant_id: caller.tenantId,

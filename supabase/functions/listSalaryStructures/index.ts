@@ -1,9 +1,10 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, jsonResponse, verifyCaller } from '../_shared/auth.ts';
+import { errorResponse, handleCorsAndMethod, jsonResponse, verifyCaller } from '../_shared/auth.ts';
 import { canViewAllPayrollRole, mapSalaryStructureRow } from '../_shared/payrollMappers.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
   const { adminClient, caller } = verified;
@@ -32,7 +33,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const { data, error } = await query;
-  if (error) return errorResponse(error.message || 'Unable to list salary structures.', 400);
+  if (error) return errorResponse('Unable to list salary structures.', 400);
 
   return jsonResponse({
     structures: ((data ?? []) as Record<string, unknown>[]).map(mapSalaryStructureRow),

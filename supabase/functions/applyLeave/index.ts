@@ -1,10 +1,12 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { corsHeaders, errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { countWorkingDaysExcludingHolidays, isValidIsoDate } from '../_shared/ist.ts';
 import { mapLeaveBalanceRow, mapLeaveRequestRow } from '../_shared/leaveMappers.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -104,17 +106,8 @@ Deno.serve(async (req: Request) => {
   });
 
   if (rpcErr || !rpcRes) {
-    const msg = rpcErr?.message ?? 'Unable to apply leave.';
-    if (msg.includes('LEAVE_BALANCE_NOT_CONFIGURED')) {
-      return errorResponse('Leave entitlement is not configured for this year.', 400);
-    }
-    if (msg.includes('OVERLAPPING_LEAVE_REQUEST')) {
-      return errorResponse('An overlapping PENDING or APPROVED leave request already exists.', 409);
-    }
-    if (msg.includes('INSUFFICIENT_LEAVE_BALANCE')) {
-      return errorResponse('Insufficient available leave balance.', 400);
-    }
-    return errorResponse(msg, 400);
+    const safe = sanitizeDbError(rpcErr, 'Unable to apply leave.');
+    return errorResponse(safe.message, safe.status);
   }
 
   const reqDto = mapLeaveRequestRow(rpcRes.request as Record<string, unknown>);

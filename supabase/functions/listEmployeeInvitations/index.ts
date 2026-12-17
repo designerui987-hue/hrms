@@ -1,16 +1,15 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
   verifyCaller,
 } from '../_shared/auth.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -42,7 +41,7 @@ Deno.serve(async (req: Request) => {
   if (employeeId) query = query.eq('employee_id', employeeId);
 
   const { data, error } = await query;
-  if (error) return errorResponse(error.message || 'Unable to list invitations.', 400);
+  if (error) return errorResponse('Unable to list invitations.', 400);
 
   const rows = (data ?? []) as Record<string, unknown>[];
   const hasMore = rows.length > pageSize;

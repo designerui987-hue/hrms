@@ -1,17 +1,17 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
+  sanitizeDbError,
   verifyCaller,
   writeAuditLog,
 } from '../_shared/auth.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -67,7 +67,10 @@ Deno.serve(async (req: Request) => {
     .select('*')
     .single();
 
-  if (updErr || !updated) return errorResponse(updErr?.message || 'Failed to update employee.', 400);
+  if (updErr || !updated) {
+    const safe = sanitizeDbError(updErr, 'Failed to update employee.');
+    return errorResponse(safe.message, safe.status);
+  }
 
   await writeAuditLog(adminClient, {
     tenantId: caller.tenantId,

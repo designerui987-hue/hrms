@@ -1,8 +1,8 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
   canCallerAssignRole,
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
   verifyCaller,
@@ -11,9 +11,8 @@ import {
 } from '../_shared/auth.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -63,7 +62,7 @@ Deno.serve(async (req: Request) => {
     ban_duration: authDisabled ? '876000h' : 'none',
   });
   if (authErr) {
-    return errorResponse(authErr.message || 'Failed to update Auth status.', 400);
+    return errorResponse('Failed to update authentication status.', 400);
   }
 
   const { error: updErr } = await adminClient
@@ -77,7 +76,7 @@ Deno.serve(async (req: Request) => {
     await adminClient.auth.admin.updateUserById(targetUid, {
       ban_duration: target.status !== 'ACTIVE' ? '876000h' : 'none',
     });
-    return errorResponse(updErr.message || 'Failed to update profile status.', 400);
+    return errorResponse('Failed to update profile status.', 400);
   }
 
   await writeAuditLog(adminClient, {

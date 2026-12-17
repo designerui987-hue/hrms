@@ -20,6 +20,52 @@ export function errorResponse(message: string, status = 400): Response {
   return jsonResponse({ error: message }, status);
 }
 
+export function handleCorsAndMethod(req: Request): Response | null {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: corsHeaders });
+  }
+  if (req.method !== 'POST') {
+    return errorResponse('Method not allowed. Use POST.', 405);
+  }
+  return null;
+}
+
+export function sanitizeDbError(
+  err: { message?: string } | null | undefined,
+  fallbackMessage: string,
+  fallbackStatus = 400
+): { message: string; status: number } {
+  const raw = err?.message ?? '';
+  if (/MAKER_CHECKER_VIOLATION/i.test(raw)) {
+    return { message: 'Separation of duties violation: preparer/modifier cannot approve or reject this payroll run.', status: 403 };
+  }
+  if (/INVALID_STAGE/i.test(raw)) {
+    return { message: 'Operation is not permitted in the current payroll stage.', status: 409 };
+  }
+  if (/NOT_FOUND/i.test(raw)) {
+    return { message: 'Requested record was not found in your tenant.', status: 404 };
+  }
+  if (/LEAVE_BALANCE_NOT_CONFIGURED/i.test(raw)) {
+    return { message: 'Leave entitlement is not configured for this year.', status: 400 };
+  }
+  if (/OVERLAPPING_LEAVE_REQUEST/i.test(raw)) {
+    return { message: 'An overlapping PENDING or APPROVED leave request already exists.', status: 409 };
+  }
+  if (/INSUFFICIENT_LEAVE_BALANCE/i.test(raw)) {
+    return { message: 'Insufficient available leave balance.', status: 400 };
+  }
+  if (/INVALID_LEAVE_STATE_TRANSITION/i.test(raw)) {
+    return { message: 'Leave request is not in a valid state for this action.', status: 409 };
+  }
+  if (/duplicate|unique/i.test(raw)) {
+    return { message: 'A conflicting record already exists.', status: 409 };
+  }
+  if (/overlapping/i.test(raw)) {
+    return { message: 'Date range overlaps with an existing record.', status: 409 };
+  }
+  return { message: fallbackMessage, status: fallbackStatus };
+}
+
 export type RoleCode =
   | 'TENANT_OWNER'
   | 'SUPER_ADMIN'

@@ -82,7 +82,7 @@ describe('VetanOS Phase 2B — Foundational Database Recovery Verification', () 
     }
 
     // Check role-scoped policies for Manager, HR/Admin, Payroll, Employee
-    assert.match(m2, /u\.role = 'MANAGER' and manager_id = u\.employee_id/);
+    assert.match(m2, /u\.role = 'MANAGER' and public\.employees\.manager_id = u\.employee_id/);
     assert.match(m4, /u\.role in \('HR_EXECUTIVE', 'PAYROLL_ADMIN', 'PAYROLL_REVIEWER'\)/);
   });
 
@@ -96,7 +96,8 @@ describe('VetanOS Phase 2B — Foundational Database Recovery Verification', () 
 
     assert.match(m2, /'profile-photos'/);
     assert.match(m2, /false,\s*2097152/);
-    assert.match(m2, /tenants\/' \|\| u\.tenant_id \|\| '\/employees\/' \|\| u\.employee_id \|\| '\/profile\/%/);
+    assert.match(m2, /split_part\(storage\.objects\.name, '\/', 2\) = u\.tenant_id/);
+    assert.match(m2, /split_part\(storage\.objects\.name, '\/', 4\) = u\.employee_id/);
 
     for (const rpc of ['rpc_apply_leave_atomic', 'rpc_review_leave_atomic', 'rpc_cancel_leave_atomic']) {
       assert.match(m4, new RegExp(`create or replace function public\\.${rpc}\\b`, 'i'));

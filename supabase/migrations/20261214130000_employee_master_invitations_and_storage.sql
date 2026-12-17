@@ -121,16 +121,19 @@ drop policy if exists "employees_select_scoped" on public.employees;
 create policy "employees_select_scoped" on public.employees
   for select to authenticated
   using (
-    private.owns_employee_record(tenant_id, employee_id)
-    or private.current_user_tenant_admin(tenant_id)
+    private.owns_employee_record(public.employees.tenant_id, public.employees.employee_id)
+    or private.current_user_tenant_admin(public.employees.tenant_id)
     or exists (
-      select 1 from public.users u
+      select 1
+      from public.users u
+      join public.tenants t on t.id = u.tenant_id
       where u.uid = (select auth.uid())
         and u.status = 'ACTIVE'
-        and u.tenant_id = tenant_id
+        and t.status = 'ACTIVE'
+        and u.tenant_id = public.employees.tenant_id
         and (
           u.role in ('HR_EXECUTIVE', 'PAYROLL_ADMIN', 'PAYROLL_REVIEWER')
-          or (u.role = 'MANAGER' and manager_id = u.employee_id)
+          or (u.role = 'MANAGER' and public.employees.manager_id = u.employee_id)
         )
     )
   );
@@ -155,12 +158,19 @@ drop policy if exists "profile_photos_select_scoped" on storage.objects;
 create policy "profile_photos_select_scoped" on storage.objects
   for select to authenticated
   using (
-    bucket_id = 'profile-photos'
+    storage.objects.bucket_id = 'profile-photos'
+    and split_part(storage.objects.name, '/', 1) = 'tenants'
+    and split_part(storage.objects.name, '/', 3) = 'employees'
+    and split_part(storage.objects.name, '/', 5) = 'profile'
     and exists (
-      select 1 from public.users u
+      select 1
+      from public.users u
+      join public.tenants t on t.id = u.tenant_id
       where u.uid = (select auth.uid())
         and u.status = 'ACTIVE'
-        and name like ('tenants/' || u.tenant_id || '/employees/%')
+        and t.status = 'ACTIVE'
+        and u.role <> 'SUPER_ADMIN'
+        and split_part(storage.objects.name, '/', 2) = u.tenant_id
     )
   );
 
@@ -168,12 +178,20 @@ drop policy if exists "profile_photos_insert_own" on storage.objects;
 create policy "profile_photos_insert_own" on storage.objects
   for insert to authenticated
   with check (
-    bucket_id = 'profile-photos'
+    storage.objects.bucket_id = 'profile-photos'
+    and split_part(storage.objects.name, '/', 1) = 'tenants'
+    and split_part(storage.objects.name, '/', 3) = 'employees'
+    and split_part(storage.objects.name, '/', 5) = 'profile'
     and exists (
-      select 1 from public.users u
+      select 1
+      from public.users u
+      join public.tenants t on t.id = u.tenant_id
       where u.uid = (select auth.uid())
         and u.status = 'ACTIVE'
-        and name like ('tenants/' || u.tenant_id || '/employees/' || u.employee_id || '/profile/%')
+        and t.status = 'ACTIVE'
+        and u.role <> 'SUPER_ADMIN'
+        and split_part(storage.objects.name, '/', 2) = u.tenant_id
+        and split_part(storage.objects.name, '/', 4) = u.employee_id
     )
   );
 
@@ -181,12 +199,37 @@ drop policy if exists "profile_photos_update_own" on storage.objects;
 create policy "profile_photos_update_own" on storage.objects
   for update to authenticated
   using (
-    bucket_id = 'profile-photos'
+    storage.objects.bucket_id = 'profile-photos'
+    and split_part(storage.objects.name, '/', 1) = 'tenants'
+    and split_part(storage.objects.name, '/', 3) = 'employees'
+    and split_part(storage.objects.name, '/', 5) = 'profile'
     and exists (
-      select 1 from public.users u
+      select 1
+      from public.users u
+      join public.tenants t on t.id = u.tenant_id
       where u.uid = (select auth.uid())
         and u.status = 'ACTIVE'
-        and name like ('tenants/' || u.tenant_id || '/employees/' || u.employee_id || '/profile/%')
+        and t.status = 'ACTIVE'
+        and u.role <> 'SUPER_ADMIN'
+        and split_part(storage.objects.name, '/', 2) = u.tenant_id
+        and split_part(storage.objects.name, '/', 4) = u.employee_id
+    )
+  )
+  with check (
+    storage.objects.bucket_id = 'profile-photos'
+    and split_part(storage.objects.name, '/', 1) = 'tenants'
+    and split_part(storage.objects.name, '/', 3) = 'employees'
+    and split_part(storage.objects.name, '/', 5) = 'profile'
+    and exists (
+      select 1
+      from public.users u
+      join public.tenants t on t.id = u.tenant_id
+      where u.uid = (select auth.uid())
+        and u.status = 'ACTIVE'
+        and t.status = 'ACTIVE'
+        and u.role <> 'SUPER_ADMIN'
+        and split_part(storage.objects.name, '/', 2) = u.tenant_id
+        and split_part(storage.objects.name, '/', 4) = u.employee_id
     )
   );
 
@@ -194,11 +237,19 @@ drop policy if exists "profile_photos_delete_own" on storage.objects;
 create policy "profile_photos_delete_own" on storage.objects
   for delete to authenticated
   using (
-    bucket_id = 'profile-photos'
+    storage.objects.bucket_id = 'profile-photos'
+    and split_part(storage.objects.name, '/', 1) = 'tenants'
+    and split_part(storage.objects.name, '/', 3) = 'employees'
+    and split_part(storage.objects.name, '/', 5) = 'profile'
     and exists (
-      select 1 from public.users u
+      select 1
+      from public.users u
+      join public.tenants t on t.id = u.tenant_id
       where u.uid = (select auth.uid())
         and u.status = 'ACTIVE'
-        and name like ('tenants/' || u.tenant_id || '/employees/' || u.employee_id || '/profile/%')
+        and t.status = 'ACTIVE'
+        and u.role <> 'SUPER_ADMIN'
+        and split_part(storage.objects.name, '/', 2) = u.tenant_id
+        and split_part(storage.objects.name, '/', 4) = u.employee_id
     )
   );

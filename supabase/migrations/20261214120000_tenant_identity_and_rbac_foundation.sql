@@ -130,7 +130,7 @@ create policy "tenants_select_scoped" on public.tenants
       select 1 from public.users u
       where u.uid = (select auth.uid())
         and u.status = 'ACTIVE'
-        and u.tenant_id = id
+        and u.tenant_id = public.tenants.id
     )
   );
 
@@ -138,6 +138,6 @@ drop policy if exists "users_select_scoped" on public.users;
 create policy "users_select_scoped" on public.users
   for select to authenticated
   using (
-    uid = (select auth.uid())
-    or private.current_user_tenant_admin(tenant_id)
+    public.users.uid = (select auth.uid())
+    or private.current_user_tenant_admin(public.users.tenant_id)
   );

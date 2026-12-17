@@ -270,6 +270,16 @@ declare
   v_inserted public.leave_requests;
   v_updated_bal public.leave_balances;
 begin
+  if not exists (
+    select 1 from public.users u
+    where u.uid = p_requester_uid
+      and u.tenant_id = p_tenant_id
+      and u.employee_id = p_employee_id
+      and u.status = 'ACTIVE'
+  ) then
+    raise exception 'UNAUTHORIZED_ACTOR: Requester is not an active member of tenant %', p_tenant_id;
+  end if;
+
   if p_idempotency_key is not null then
     select * into v_existing
     from public.leave_requests
@@ -382,6 +392,10 @@ begin
 
   if not found or v_req.status <> 'PENDING' then
     raise exception 'INVALID_LEAVE_STATE_TRANSITION: Leave request is not PENDING';
+  end if;
+
+  if p_reviewer_uid = v_req.requester_uid then
+    raise exception 'SELF_APPROVAL_PROHIBITED: Reviewer cannot approve or reject own leave request';
   end if;
 
   select * into v_bal
@@ -554,37 +568,60 @@ to authenticated;
 -- Tenant-wide read policies for config tables
 drop policy if exists "shifts_select_tenant" on public.shifts;
 create policy "shifts_select_tenant" on public.shifts for select to authenticated
-  using (exists (select 1 from public.users u where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and u.tenant_id = tenant_id and u.role <> 'SUPER_ADMIN'));
+  using (exists (
+    select 1 from public.users u join public.tenants t on t.id = u.tenant_id
+    where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and t.status = 'ACTIVE'
+      and u.tenant_id = public.shifts.tenant_id and u.role <> 'SUPER_ADMIN'
+  ));
 
 drop policy if exists "leave_types_select_tenant" on public.leave_types;
 create policy "leave_types_select_tenant" on public.leave_types for select to authenticated
-  using (exists (select 1 from public.users u where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and u.tenant_id = tenant_id and u.role <> 'SUPER_ADMIN'));
+  using (exists (
+    select 1 from public.users u join public.tenants t on t.id = u.tenant_id
+    where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and t.status = 'ACTIVE'
+      and u.tenant_id = public.leave_types.tenant_id and u.role <> 'SUPER_ADMIN'
+  ));
 
 drop policy if exists "leave_policies_select_tenant" on public.leave_policies;
 create policy "leave_policies_select_tenant" on public.leave_policies for select to authenticated
-  using (exists (select 1 from public.users u where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and u.tenant_id = tenant_id and u.role <> 'SUPER_ADMIN'));
+  using (exists (
+    select 1 from public.users u join public.tenants t on t.id = u.tenant_id
+    where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and t.status = 'ACTIVE'
+      and u.tenant_id = public.leave_policies.tenant_id and u.role <> 'SUPER_ADMIN'
+  ));
 
 drop policy if exists "tenant_holidays_select_tenant" on public.tenant_holidays;
 create policy "tenant_holidays_select_tenant" on public.tenant_holidays for select to authenticated
-  using (exists (select 1 from public.users u where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and u.tenant_id = tenant_id and u.role <> 'SUPER_ADMIN'));
+  using (exists (
+    select 1 from public.users u join public.tenants t on t.id = u.tenant_id
+    where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and t.status = 'ACTIVE'
+      and u.tenant_id = public.tenant_holidays.tenant_id and u.role <> 'SUPER_ADMIN'
+  ));
 
 -- Employee-scoped + Manager + HR/Payroll policies
 drop policy if exists "emp_shift_select_scoped" on public.employee_shift_assignments;
 create policy "emp_shift_select_scoped" on public.employee_shift_assignments for select to authenticated
-  using (private.owns_employee_record(tenant_id, employee_id) or private.current_user_tenant_admin(tenant_id));
+  using (
+    private.owns_employee_record(public.employee_shift_assignments.tenant_id, public.employee_shift_assignments.employee_id)
+    or private.current_user_tenant_admin(public.employee_shift_assignments.tenant_id)
+  );
 
 drop policy if exists "attendance_select_scoped" on public.attendance_records;
 create policy "attendance_select_scoped" on public.attendance_records for select to authenticated
   using (
-    private.owns_employee_record(tenant_id, employee_id)
-    or private.current_user_tenant_admin(tenant_id)
+    private.owns_employee_record(public.attendance_records.tenant_id, public.attendance_records.employee_id)
+    or private.current_user_tenant_admin(public.attendance_records.tenant_id)
     or exists (
-      select 1 from public.users u
-      where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and u.tenant_id = tenant_id
+      select 1 from public.users u join public.tenants t on t.id = u.tenant_id
+      where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and t.status = 'ACTIVE'
+        and u.tenant_id = public.attendance_records.tenant_id
         and (
           u.role in ('HR_EXECUTIVE', 'PAYROLL_ADMIN', 'PAYROLL_REVIEWER')
           or (u.role = 'MANAGER' and exists (
-            select 1 from public.employees e where e.tenant_id = tenant_id and e.employee_id = attendance_records.employee_id and e.manager_id = u.employee_id
+            select 1 from public.employees e
+            where e.tenant_id = public.attendance_records.tenant_id
+              and e.employee_id = public.attendance_records.employee_id
+              and e.manager_id = u.employee_id
           ))
         )
     )
@@ -593,15 +630,19 @@ create policy "attendance_select_scoped" on public.attendance_records for select
 drop policy if exists "att_corr_select_scoped" on public.attendance_corrections;
 create policy "att_corr_select_scoped" on public.attendance_corrections for select to authenticated
   using (
-    private.owns_employee_record(tenant_id, employee_id)
-    or private.current_user_tenant_admin(tenant_id)
+    private.owns_employee_record(public.attendance_corrections.tenant_id, public.attendance_corrections.employee_id)
+    or private.current_user_tenant_admin(public.attendance_corrections.tenant_id)
     or exists (
-      select 1 from public.users u
-      where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and u.tenant_id = tenant_id
+      select 1 from public.users u join public.tenants t on t.id = u.tenant_id
+      where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and t.status = 'ACTIVE'
+        and u.tenant_id = public.attendance_corrections.tenant_id
         and (
           u.role = 'HR_EXECUTIVE'
           or (u.role = 'MANAGER' and exists (
-            select 1 from public.employees e where e.tenant_id = tenant_id and e.employee_id = attendance_corrections.employee_id and e.manager_id = u.employee_id
+            select 1 from public.employees e
+            where e.tenant_id = public.attendance_corrections.tenant_id
+              and e.employee_id = public.attendance_corrections.employee_id
+              and e.manager_id = u.employee_id
           ))
         )
     )
@@ -609,20 +650,24 @@ create policy "att_corr_select_scoped" on public.attendance_corrections for sele
 
 drop policy if exists "att_hist_select_scoped" on public.attendance_approval_history;
 create policy "att_hist_select_scoped" on public.attendance_approval_history for select to authenticated
-  using (private.current_user_tenant_admin(tenant_id));
+  using (private.current_user_tenant_admin(public.attendance_approval_history.tenant_id));
 
 drop policy if exists "leave_bal_select_scoped" on public.leave_balances;
 create policy "leave_bal_select_scoped" on public.leave_balances for select to authenticated
   using (
-    private.owns_employee_record(tenant_id, employee_id)
-    or private.current_user_tenant_admin(tenant_id)
+    private.owns_employee_record(public.leave_balances.tenant_id, public.leave_balances.employee_id)
+    or private.current_user_tenant_admin(public.leave_balances.tenant_id)
     or exists (
-      select 1 from public.users u
-      where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and u.tenant_id = tenant_id
+      select 1 from public.users u join public.tenants t on t.id = u.tenant_id
+      where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and t.status = 'ACTIVE'
+        and u.tenant_id = public.leave_balances.tenant_id
         and (
           u.role = 'HR_EXECUTIVE'
           or (u.role = 'MANAGER' and exists (
-            select 1 from public.employees e where e.tenant_id = tenant_id and e.employee_id = leave_balances.employee_id and e.manager_id = u.employee_id
+            select 1 from public.employees e
+            where e.tenant_id = public.leave_balances.tenant_id
+              and e.employee_id = public.leave_balances.employee_id
+              and e.manager_id = u.employee_id
           ))
         )
     )
@@ -631,15 +676,19 @@ create policy "leave_bal_select_scoped" on public.leave_balances for select to a
 drop policy if exists "leave_req_select_scoped" on public.leave_requests;
 create policy "leave_req_select_scoped" on public.leave_requests for select to authenticated
   using (
-    private.owns_employee_record(tenant_id, employee_id)
-    or private.current_user_tenant_admin(tenant_id)
+    private.owns_employee_record(public.leave_requests.tenant_id, public.leave_requests.employee_id)
+    or private.current_user_tenant_admin(public.leave_requests.tenant_id)
     or exists (
-      select 1 from public.users u
-      where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and u.tenant_id = tenant_id
+      select 1 from public.users u join public.tenants t on t.id = u.tenant_id
+      where u.uid = (select auth.uid()) and u.status = 'ACTIVE' and t.status = 'ACTIVE'
+        and u.tenant_id = public.leave_requests.tenant_id
         and (
           u.role = 'HR_EXECUTIVE'
           or (u.role = 'MANAGER' and exists (
-            select 1 from public.employees e where e.tenant_id = tenant_id and e.employee_id = leave_requests.employee_id and e.manager_id = u.employee_id
+            select 1 from public.employees e
+            where e.tenant_id = public.leave_requests.tenant_id
+              and e.employee_id = public.leave_requests.employee_id
+              and e.manager_id = u.employee_id
           ))
         )
     )
@@ -647,8 +696,11 @@ create policy "leave_req_select_scoped" on public.leave_requests for select to a
 
 drop policy if exists "leave_ledger_select_scoped" on public.leave_balance_ledger;
 create policy "leave_ledger_select_scoped" on public.leave_balance_ledger for select to authenticated
-  using (private.owns_employee_record(tenant_id, employee_id) or private.current_user_tenant_admin(tenant_id));
+  using (
+    private.owns_employee_record(public.leave_balance_ledger.tenant_id, public.leave_balance_ledger.employee_id)
+    or private.current_user_tenant_admin(public.leave_balance_ledger.tenant_id)
+  );
 
 drop policy if exists "leave_hist_select_scoped" on public.leave_approval_history;
 create policy "leave_hist_select_scoped" on public.leave_approval_history for select to authenticated
-  using (private.current_user_tenant_admin(tenant_id));
+  using (private.current_user_tenant_admin(public.leave_approval_history.tenant_id));

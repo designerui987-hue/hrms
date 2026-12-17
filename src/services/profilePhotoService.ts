@@ -69,14 +69,70 @@ export function formatProfilePhotoStorageError(err: unknown): string {
   return 'Unable to upload profile photograph. Please try again.';
 }
 
+export const DEFAULT_SIGNED_PHOTO_EXPIRY_SECONDS = 300; // 5 minutes
+const MIN_SIGNED_EXPIRY_SECONDS = 60;
+const MAX_SIGNED_EXPIRY_SECONDS = 3600;
+
+export interface SignedPhotoBucketClient {
+  createSignedUrl: (
+    path: string,
+    expiresIn: number
+  ) => Promise<{ data: { signedUrl: string } | null; error: { message?: string } | null }>;
+}
+
+const signedUrlCache = new Map<string, { signedUrl: string; expiresAtMs: number }>();
+
+export function clampSignedPhotoExpirySeconds(seconds?: number): number {
+  const raw = Number(seconds ?? DEFAULT_SIGNED_PHOTO_EXPIRY_SECONDS);
+  if (!Number.isFinite(raw)) return DEFAULT_SIGNED_PHOTO_EXPIRY_SECONDS;
+  return Math.min(Math.max(Math.round(raw), MIN_SIGNED_EXPIRY_SECONDS), MAX_SIGNED_EXPIRY_SECONDS);
+}
+
+export async function createSignedProfilePhotoUrl(
+  storagePath: string,
+  options?: {
+    expiresInSeconds?: number;
+    forceRefresh?: boolean;
+    nowMs?: number;
+    bucketClient?: SignedPhotoBucketClient;
+  }
+): Promise<string> {
+  const nowMs = options?.nowMs ?? Date.now();
+  const expirySeconds = clampSignedPhotoExpirySeconds(options?.expiresInSeconds);
+
+  if (!options?.forceRefresh && !options?.bucketClient) {
+    const cached = signedUrlCache.get(storagePath);
+    // Refresh 15 seconds before actual expiry
+    if (cached && cached.expiresAtMs - 15_000 > nowMs) {
+      return cached.signedUrl;
+    }
+  }
+
+  const bucket = options?.bucketClient ?? getSupabaseClient().storage.from('profile-photos');
+  const { data, error } = await bucket.createSignedUrl(storagePath, expirySeconds);
+  if (error || !data?.signedUrl) {
+    throw new Error(error?.message || 'Unable to create signed URL for profile photograph.');
+  }
+
+  if (!options?.bucketClient) {
+    signedUrlCache.set(storagePath, {
+      signedUrl: data.signedUrl,
+      expiresAtMs: nowMs + expirySeconds * 1000,
+    });
+  }
+
+  return data.signedUrl;
+}
+
 export async function uploadEmployeeProfilePhoto(params: {
   sessionMode: SessionMode;
   tenantId: string;
   employeeId: string;
   file: File;
+  expiresInSeconds?: number;
   onProgress?: (percent: number) => void;
 }): Promise<{ storagePath: string; downloadUrl: string }> {
-  const { sessionMode, tenantId, employeeId, file, onProgress } = params;
+  const { sessionMode, tenantId, employeeId, file, expiresInSeconds, onProgress } = params;
 
   if (sessionMode !== 'live') {
     throw new Error('Only live authenticated sessions can upload files to Supabase Storage.');
@@ -105,17 +161,26 @@ export async function uploadEmployeeProfilePhoto(params: {
   }
   onProgress?.(100);
 
-  const { data } = storage.getPublicUrl(storagePath);
-  return { storagePath, downloadUrl: data.publicUrl };
+  const signedUrl = await createSignedProfilePhotoUrl(storagePath, {
+    expiresInSeconds,
+    forceRefresh: true,
+  });
+  return { storagePath, downloadUrl: signedUrl };
 }
 
 export async function resolveEmployeeProfilePhotoUrl(
-  storagePath: string | null | undefined
+  storagePath: string | null | undefined,
+  options?: {
+    expiresInSeconds?: number;
+    forceRefresh?: boolean;
+    nowMs?: number;
+    bucketClient?: SignedPhotoBucketClient;
+  }
 ): Promise<string | null> {
-  if (!storagePath || !isSupabaseStorageConfigured()) return null;
+  if (!storagePath) return null;
+  if (!options?.bucketClient && !isSupabaseStorageConfigured()) return null;
   try {
-    const { data } = getSupabaseClient().storage.from('profile-photos').getPublicUrl(storagePath);
-    return data.publicUrl;
+    return await createSignedProfilePhotoUrl(storagePath, options);
   } catch {
     return null;
   }

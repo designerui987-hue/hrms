@@ -130,30 +130,62 @@ export class HarnessConfigError extends Error {
   }
 }
 
+export function validateStagingSupabaseUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    throw new HarnessConfigError('Missing required staging test environment variables: STAGING_SUPABASE_URL', [
+      'STAGING_SUPABASE_URL',
+    ]);
+  }
+  if (trimmed.includes(FORBIDDEN_PROD_PROJECT_REF)) {
+    throw new HarnessConfigError(
+      `Refusing to run against forbidden production project (${FORBIDDEN_PROD_PROJECT_REF}).`
+    );
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new HarnessConfigError('STAGING_SUPABASE_URL must be a valid HTTPS URL.');
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new HarnessConfigError('STAGING_SUPABASE_URL must use https://.');
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new HarnessConfigError('STAGING_SUPABASE_URL must not contain embedded credentials.');
+  }
+  if (parsed.hostname !== `${STAGING_PROJECT_REF}.supabase.co`) {
+    throw new HarnessConfigError(
+      `STAGING_SUPABASE_URL hostname must equal ${STAGING_PROJECT_REF}.supabase.co.`
+    );
+  }
+  if (parsed.port !== '') {
+    throw new HarnessConfigError('STAGING_SUPABASE_URL must not specify a custom port.');
+  }
+  if ((parsed.pathname !== '/' && parsed.pathname !== '') || parsed.search !== '' || parsed.hash !== '') {
+    throw new HarnessConfigError('STAGING_SUPABASE_URL must not contain a path, query string, or fragment.');
+  }
+
+  return `https://${STAGING_PROJECT_REF}.supabase.co`;
+}
+
 export function loadStagingHarnessConfig(
   env: Record<string, string | undefined>
 ): StagingHarnessConfig {
   const missing: string[] = [];
-  const supabaseUrl = (env.STAGING_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
+  const rawUrl = (env.STAGING_SUPABASE_URL ?? '').trim();
   const anonKey = (env.STAGING_SUPABASE_ANON_KEY ?? '').trim();
   const expectedTenantId = (env.STAGING_EXPECTED_TENANT_ID ?? '').trim();
 
-  if (!supabaseUrl) missing.push('STAGING_SUPABASE_URL');
+  if (!rawUrl) missing.push('STAGING_SUPABASE_URL');
   if (!anonKey || anonKey.startsWith('replace-with-')) missing.push('STAGING_SUPABASE_ANON_KEY');
   if (!expectedTenantId || expectedTenantId.startsWith('replace-with-')) {
     missing.push('STAGING_EXPECTED_TENANT_ID');
   }
 
-  if (supabaseUrl.includes(FORBIDDEN_PROD_PROJECT_REF)) {
-    throw new HarnessConfigError(
-      `Refusing to run against forbidden production project (${FORBIDDEN_PROD_PROJECT_REF}).`
-    );
-  }
-  if (supabaseUrl && !supabaseUrl.includes(STAGING_PROJECT_REF)) {
-    throw new HarnessConfigError(
-      `STAGING_SUPABASE_URL must target staging project ${STAGING_PROJECT_REF}.`
-    );
-  }
+  const supabaseUrl = rawUrl ? validateStagingSupabaseUrl(rawUrl) : '';
 
   const identities: IdentityCredential[] = [];
   for (const spec of REQUIRED_IDENTITY_SPECS) {
@@ -310,7 +342,7 @@ export function createSupabaseAuthAdapter(supabaseUrl: string, anonKey: string):
           };
         },
         async signOut(): Promise<void> {
-          const { error: signOutErr } = await sessionClient.auth.signOut();
+          const { error: signOutErr } = await sessionClient.auth.signOut({ scope: 'local' });
           if (signOutErr) {
             throw new Error(sanitizeDetail(signOutErr.message));
           }
@@ -602,54 +634,105 @@ export async function runStagingJwtSmokeSuite(
     }
   }
 
-  // 4. Cross-tenant marker isolation check (never treats HTTP 200 alone as isolation proof)
+  // 4. Cross-tenant marker isolation check (requires distinct markers & bidirectional proof)
   const cross = config.optional.crossTenant;
-  if (!cross || (!cross.primaryLeaveMarker && !cross.crossTenantLeaveMarker)) {
+  const hasDistinctMarkers =
+    Boolean(cross?.primaryLeaveMarker) &&
+    Boolean(cross?.crossTenantLeaveMarker) &&
+    cross!.primaryLeaveMarker !== cross!.crossTenantLeaveMarker;
+
+  if (!cross || !hasDistinctMarkers || primaryLeaveCodes === null) {
     results.push({
       name: 'Cross-tenant marker isolation',
       category: 'AUTHZ',
       status: 'SKIPPED',
-      detail: 'STAGING_CROSS_TENANT_* credentials and synthetic leave markers not configured.',
+      detail:
+        'Requires STAGING_CROSS_TENANT_* credentials, distinct STAGING_PRIMARY_TENANT_LEAVE_MARKER & STAGING_CROSS_TENANT_LEAVE_MARKER, and primary leaveTypes response.',
     });
   } else {
     let crossSession: SignedInSession | null = null;
     try {
       crossSession = await auth.signIn(cross.email, cross.password);
-      const crossLt = await invokeEdgeRaw(
-        config.supabaseUrl,
-        config.anonKey,
-        'listLeaveTypes',
-        { jwt: crossSession.accessToken, payload: {} },
-        fetchImpl
-      );
-      const infra = classifyHttpInfraFailure(crossLt);
-      const crossCodes = Array.isArray(crossLt.body?.leaveTypes)
-        ? (crossLt.body.leaveTypes as Array<Record<string, unknown>>).map((lt) => String(lt.code ?? ''))
-        : null;
+      const expectedCrossEmail = cross.email.trim().toLowerCase();
+      const crossProfile =
+        crossSession.authUid && crossSession.authEmail === expectedCrossEmail
+          ? await crossSession.fetchProvisionedProfile()
+          : null;
 
-      const primarySawCrossMarker =
-        Boolean(cross.crossTenantLeaveMarker) &&
-        Boolean(primaryLeaveCodes?.includes(cross.crossTenantLeaveMarker!));
-      const crossSawPrimaryMarker =
-        Boolean(cross.primaryLeaveMarker) &&
-        Boolean(crossCodes?.includes(cross.primaryLeaveMarker!));
-      const isolated =
-        !infra &&
-        crossLt.status === 200 &&
-        crossCodes !== null &&
-        !primarySawCrossMarker &&
-        !crossSawPrimaryMarker;
+      const crossProfileValid =
+        crossProfile !== null &&
+        crossProfile.uid === crossSession.authUid &&
+        crossProfile.email === expectedCrossEmail &&
+        crossProfile.status === 'ACTIVE' &&
+        crossProfile.tenantStatus === 'ACTIVE' &&
+        crossProfile.tenant_id !== config.expectedTenantId;
 
-      results.push({
-        name: 'Cross-tenant marker isolation',
-        category: infra ? 'INFRASTRUCTURE' : 'AUTHZ',
-        status: isolated ? 'PASS' : 'FAIL',
-        fn: 'listLeaveTypes',
-        httpStatus: crossLt.status,
-        detail:
-          infra ??
-          `primarySawCrossMarker=${primarySawCrossMarker}, crossSawPrimaryMarker=${crossSawPrimaryMarker}`,
-      });
+      if (!crossProfileValid) {
+        results.push({
+          name: 'Cross-tenant marker isolation',
+          category: 'AUTHZ',
+          status: 'SKIPPED',
+          detail:
+            'Cross-tenant identity did not resolve to an active profile in a tenant distinct from STAGING_EXPECTED_TENANT_ID.',
+        });
+      } else {
+        const crossLt = await invokeEdgeRaw(
+          config.supabaseUrl,
+          config.anonKey,
+          'listLeaveTypes',
+          { jwt: crossSession.accessToken, payload: {} },
+          fetchImpl
+        );
+        const infra = classifyHttpInfraFailure(crossLt);
+        const crossCodes = Array.isArray(crossLt.body?.leaveTypes)
+          ? (crossLt.body.leaveTypes as Array<Record<string, unknown>>).map((lt) => String(lt.code ?? ''))
+          : null;
+
+        if (infra || crossLt.status !== 200 || crossCodes === null) {
+          results.push({
+            name: 'Cross-tenant marker isolation',
+            category: infra ? 'INFRASTRUCTURE' : 'AUTHZ',
+            status: 'FAIL',
+            fn: 'listLeaveTypes',
+            httpStatus: crossLt.status,
+            detail: infra ?? `Unexpected status=${crossLt.status} from cross-tenant listLeaveTypes.`,
+          });
+        } else {
+          const primarySawOwnMarker = primaryLeaveCodes.includes(cross.primaryLeaveMarker!);
+          const crossSawOwnMarker = crossCodes.includes(cross.crossTenantLeaveMarker!);
+          const primarySawCrossMarker = primaryLeaveCodes.includes(cross.crossTenantLeaveMarker!);
+          const crossSawPrimaryMarker = crossCodes.includes(cross.primaryLeaveMarker!);
+
+          if (primarySawCrossMarker || crossSawPrimaryMarker) {
+            results.push({
+              name: 'Cross-tenant marker isolation',
+              category: 'AUTHZ',
+              status: 'FAIL',
+              fn: 'listLeaveTypes',
+              httpStatus: crossLt.status,
+              detail: `Cross-tenant leak detected: primarySawCrossMarker=${primarySawCrossMarker}, crossSawPrimaryMarker=${crossSawPrimaryMarker}`,
+            });
+          } else if (!primarySawOwnMarker || !crossSawOwnMarker) {
+            results.push({
+              name: 'Cross-tenant marker isolation',
+              category: 'AUTHZ',
+              status: 'SKIPPED',
+              fn: 'listLeaveTypes',
+              httpStatus: crossLt.status,
+              detail: `Marker fixture proof incomplete: primarySawOwnMarker=${primarySawOwnMarker}, crossSawOwnMarker=${crossSawOwnMarker}`,
+            });
+          } else {
+            results.push({
+              name: 'Cross-tenant marker isolation',
+              category: 'AUTHZ',
+              status: 'PASS',
+              fn: 'listLeaveTypes',
+              httpStatus: crossLt.status,
+              detail: `Bidirectional isolation verified (tenant=${crossProfile.tenant_id} != ${config.expectedTenantId}).`,
+            });
+          }
+        }
+      }
     } catch (err) {
       results.push({
         name: 'Cross-tenant marker isolation',

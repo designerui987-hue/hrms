@@ -9,6 +9,7 @@ import {
   runStagingJwtSmokeSuite,
   sanitizeDetail,
   STAGING_PROJECT_REF,
+  validateStagingSupabaseUrl,
   type AuthAdapter,
   type SignedInSession,
 } from './staging/realJwtEdgeHarness';
@@ -105,7 +106,35 @@ describe('Phase 2F.5.2 — Hardened Real JWT Edge Function Test Harness (Mocked 
     assert.match(redacted, /\[REDACTED/);
   });
 
-  it('proves _shared/auth.ts derives authorization strictly from public.users and tenants, never user_metadata', () => {
+  it('validates STAGING_SUPABASE_URL strictly (exact HTTPS hostname, no port/path/query/creds/lookalikes)', () => {
+    assert.equal(
+      validateStagingSupabaseUrl(`https://${STAGING_PROJECT_REF}.supabase.co`),
+      `https://${STAGING_PROJECT_REF}.supabase.co`
+    );
+    assert.equal(
+      validateStagingSupabaseUrl(`https://${STAGING_PROJECT_REF}.supabase.co/`),
+      `https://${STAGING_PROJECT_REF}.supabase.co`
+    );
+
+    const badUrls = [
+      `https://${FORBIDDEN_PROD_PROJECT_REF}.supabase.co`,
+      `https://${STAGING_PROJECT_REF}.supabase.co.attacker.example`,
+      `https://attacker.example/${STAGING_PROJECT_REF}.supabase.co`,
+      `https://attacker.example/?ref=${STAGING_PROJECT_REF}`,
+      `http://${STAGING_PROJECT_REF}.supabase.co`,
+      `https://${STAGING_PROJECT_REF}.supabase.co:8443`,
+      `https://user:pass@${STAGING_PROJECT_REF}.supabase.co`,
+      `https://${STAGING_PROJECT_REF}.supabase.co/rest/v1`,
+      `https://${STAGING_PROJECT_REF}.supabase.co?foo=bar`,
+      `https://${STAGING_PROJECT_REF}.supabase.co#frag`,
+      'not-a-valid-url',
+    ];
+    for (const bad of badUrls) {
+      assert.throws(() => validateStagingSupabaseUrl(bad), HarnessConfigError, `Expected rejection for ${bad}`);
+    }
+  });
+
+  it('proves _shared/auth.ts derives authorization strictly from public.users and tenants, and uses local signOut', () => {
     const authSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'supabase/functions/_shared/auth.ts'),
       'utf8'
@@ -121,6 +150,7 @@ describe('Phase 2F.5.2 — Hardened Real JWT Edge Function Test Harness (Mocked 
       'utf8'
     );
     assert.doesNotMatch(harnessSrc, /updateUser\(/, 'Smoke harness must never mutate Auth user metadata');
+    assert.match(harnessSrc, /signOut\(\{\s*scope:\s*'local'\s*\}\)/, 'Smoke harness should prefer local-scope signOut');
   });
 
   it('verifies pre-flight identity, 5 identities, 405, negative checks, cross-tenant markers, and session signOut', async () => {
@@ -136,7 +166,9 @@ describe('Phase 2F.5.2 — Hardened Real JWT Edge Function Test Harness (Mocked 
       STAGING_CROSS_TENANT_LEAVE_MARKER: 'BETA_ONLY',
     };
     const cfg = loadStagingHarnessConfig(env);
-    const { auth, signedOutEmails } = makeMockAuth();
+    const { auth, signedOutEmails } = makeMockAuth({
+      'cross@staging.test': { tenant_id: 'staging-tenant-beta' },
+    });
 
     const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
@@ -228,5 +260,52 @@ describe('Phase 2F.5.2 — Hardened Real JWT Edge Function Test Harness (Mocked 
     const empPreFlight = summary.results.find((r) => r.name === 'EMPLOYEE: verified Auth identity and provisioned profile');
     assert.equal(empPreFlight?.status, 'FAIL');
     assert.equal(empPreFlight?.category, 'INFRASTRUCTURE');
+  });
+
+  it('requires distinct markers, distinct tenant_id, and bidirectional proof for cross-tenant isolation', async () => {
+    const env = {
+      ...makeValidEnv(),
+      STAGING_CROSS_TENANT_EMAIL: 'cross@staging.test',
+      STAGING_CROSS_TENANT_PASSWORD: 'pw8',
+      STAGING_PRIMARY_TENANT_LEAVE_MARKER: 'ALPHA_ONLY',
+      STAGING_CROSS_TENANT_LEAVE_MARKER: 'BETA_ONLY',
+    };
+    const cfg = loadStagingHarnessConfig(env);
+
+    // Case 1: cross-tenant user actually sees ALPHA_ONLY -> FAIL (AUTHZ)
+    const { auth: authBeta } = makeMockAuth({ 'cross@staging.test': { tenant_id: 'staging-tenant-beta' } });
+    const leakFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const authHeader = (init?.headers as Record<string, string>)?.Authorization ?? '';
+      if (init?.method === 'GET') return new Response(JSON.stringify({}), { status: 405 });
+      if (!authHeader || authHeader.includes('not.a.valid.jwt')) return new Response(JSON.stringify({}), { status: 401 });
+      if (url.endsWith('/getAttendanceSummary')) {
+        const scope = authHeader.includes('emp@') ? 'self' : authHeader.includes('mgr@') ? 'team' : 'organization';
+        return new Response(JSON.stringify({ scope }), { status: 200 });
+      }
+      const codes = authHeader.includes('cross@')
+        ? [{ code: 'BETA_ONLY' }, { code: 'ALPHA_ONLY' }]
+        : [{ code: 'ALPHA_ONLY' }];
+      return new Response(JSON.stringify({ leaveTypes: codes }), { status: 200 });
+    };
+    const leakSummary = await runStagingJwtSmokeSuite(cfg, { auth: authBeta, fetchImpl: leakFetch });
+    const leakResult = leakSummary.results.find((r) => r.name === 'Cross-tenant marker isolation');
+    assert.equal(leakResult?.status, 'FAIL');
+    assert.equal(leakResult?.category, 'AUTHZ');
+
+    // Case 2: cross-tenant user is in same tenant_id as STAGING_EXPECTED_TENANT_ID -> SKIPPED (not PASS)
+    const { auth: authSameTenant } = makeMockAuth({ 'cross@staging.test': { tenant_id: 'staging-tenant-alpha' } });
+    const sameTenantSummary = await runStagingJwtSmokeSuite(cfg, { auth: authSameTenant, fetchImpl: leakFetch });
+    const sameTenantResult = sameTenantSummary.results.find((r) => r.name === 'Cross-tenant marker isolation');
+    assert.equal(sameTenantResult?.status, 'SKIPPED');
+
+    // Case 3: non-distinct markers -> SKIPPED
+    const nonDistinctCfg = loadStagingHarnessConfig({
+      ...env,
+      STAGING_CROSS_TENANT_LEAVE_MARKER: 'ALPHA_ONLY',
+    });
+    const nonDistinctSummary = await runStagingJwtSmokeSuite(nonDistinctCfg, { auth: authBeta, fetchImpl: leakFetch });
+    const nonDistinctResult = nonDistinctSummary.results.find((r) => r.name === 'Cross-tenant marker isolation');
+    assert.equal(nonDistinctResult?.status, 'SKIPPED');
   });
 });

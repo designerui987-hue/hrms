@@ -29,7 +29,7 @@ export interface EmployeeDirectoryDto {
   employmentType: EmploymentType;
   employmentStatus: EmploymentStatus;
   workLocation: string;
-  userUid: string | null;
+  userUid?: string | null;
   preferredName?: string | null;
   personalEmail?: string | null;
   phone?: string | null;

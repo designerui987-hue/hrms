@@ -45,27 +45,40 @@ export function countWorkingDaysExcludingHolidays(
   return count;
 }
 
-export function mapAttendanceRow(row: Record<string, unknown>) {
+export function mapAttendanceRow(
+  row: Record<string, unknown>,
+  options: { minimalPayroll?: boolean } = {}
+) {
+  if (options.minimalPayroll) {
+    return {
+      attendanceId: row.attendance_id,
+      tenantId: row.tenant_id,
+      employeeId: row.employee_id,
+      workDate: row.work_date,
+      workedMinutes: Number(row.worked_minutes ?? 0),
+      attendanceStatus: row.attendance_status,
+      checkInState: row.check_in_state,
+      isLate: Boolean(row.is_late ?? false),
+      isEarlyDeparture: Boolean(row.is_early_departure ?? false),
+    };
+  }
   return {
     attendanceId: row.attendance_id,
     tenantId: row.tenant_id,
     employeeId: row.employee_id,
-    userUid: row.user_uid,
     workDate: row.work_date,
     checkInAt: row.check_in_at ?? null,
     checkOutAt: row.check_out_at ?? null,
     workedMinutes: Number(row.worked_minutes ?? 0),
     attendanceStatus: row.attendance_status,
     checkInState: row.check_in_state,
+    isLate: Boolean(row.is_late ?? false),
+    isEarlyDeparture: Boolean(row.is_early_departure ?? false),
     source: row.source,
     latestCorrectionId: row.latest_correction_id ?? null,
     latestCorrectionStatus: row.latest_correction_status ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    createdByUid: row.created_by_uid,
-    updatedByUid: row.updated_by_uid,
-    checkInIdempotencyKey: row.check_in_idempotency_key ?? null,
-    checkOutIdempotencyKey: row.check_out_idempotency_key ?? null,
   };
 }
 
@@ -75,7 +88,6 @@ export function mapCorrectionRow(row: Record<string, unknown>) {
     attendanceId: row.attendance_id,
     tenantId: row.tenant_id,
     employeeId: row.employee_id,
-    requesterUid: row.requester_uid,
     workDate: row.work_date,
     originalSnapshot: row.original_snapshot,
     requestedCheckInAt: row.requested_check_in_at,
@@ -85,7 +97,6 @@ export function mapCorrectionRow(row: Record<string, unknown>) {
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    reviewedByUid: row.reviewed_by_uid ?? null,
     reviewedByRole: row.reviewed_by_role ?? null,
     reviewedAt: row.reviewed_at ?? null,
     reviewReason: row.review_reason ?? null,

@@ -2,6 +2,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { errorResponse, handleCorsAndMethod, isHrOrAdmin, jsonResponse, verifyCaller, type VerifiedCaller } from '../_shared/auth.ts';
 import {
   escapePostgrestIlikePattern,
+  extractSortedDepartments,
   type KeysetSortKind,
   paginateKeysetRows,
   parseKeysetCursor,
@@ -161,6 +162,17 @@ Deno.serve(async (req: Request) => {
     query = query.or(`employee_id.eq.${caller.employeeId},manager_id.eq.${caller.employeeId}`);
   }
 
+  let deptQuery = adminClient
+    .from('employees')
+    .select('department')
+    .eq('tenant_id', caller.tenantId);
+
+  if (scope === 'self') {
+    deptQuery = deptQuery.eq('employee_id', caller.employeeId);
+  } else if (scope === 'team') {
+    deptQuery = deptQuery.or(`employee_id.eq.${caller.employeeId},manager_id.eq.${caller.employeeId}`);
+  }
+
   if (department) query = query.eq('department', department);
   if (employmentStatus) query = query.eq('employment_status', employmentStatus);
   if (search) {
@@ -179,14 +191,19 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  const { data, error } = await query;
-  if (error) return errorResponse('Unable to list employees.', 400);
+  const [{ data, error }, { data: deptData, error: deptError }] = await Promise.all([
+    query,
+    deptQuery,
+  ]);
+  if (error || deptError) return errorResponse('Unable to list employees.', 400);
 
   const rows = (data ?? []) as Array<Record<string, unknown> & { id: string }>;
   const { items, nextCursor, hasMore } = paginateKeysetRows(rows, pageSize, sortCfg.getSortValue, sortField);
+  const departments = extractSortedDepartments((deptData ?? []) as Array<{ department?: unknown }>);
 
   return jsonResponse({
     employees: items.map((row) => toDto(row, caller)),
+    departments,
     nextCursor,
     hasMore,
     scope,

@@ -99,3 +99,27 @@ test('listEmployees Edge Function validates sort, search, and cursor and gates a
   assert.equal(listEmployeesSource.includes('if (isHr || isSelf)'), true);
   assert.equal(listEmployeesSource.includes('base.accountLinked = Boolean(row.user_uid);'), true);
 });
+
+test('listEmployees returns scope-complete, filter-independent departments metadata without PII', () => {
+  assert.equal(listEmployeesSource.includes(".select('department')"), true);
+  assert.equal(listEmployeesSource.includes('extractSortedDepartments('), true);
+  assert.equal(listEmployeesSource.includes('departments,'), true);
+
+  // Department metadata query must apply tenant + scope filters, not search/status/department/limit
+  const deptSectionStart = listEmployeesSource.indexOf('let deptQuery = adminClient');
+  const deptSectionEnd = listEmployeesSource.indexOf('if (department) query = query.eq');
+  assert.equal(deptSectionStart > -1 && deptSectionEnd > deptSectionStart, true);
+  const deptSection = listEmployeesSource.slice(deptSectionStart, deptSectionEnd);
+  assert.equal(deptSection.includes(".eq('tenant_id', caller.tenantId)"), true);
+  assert.equal(deptSection.includes("scope === 'self'"), true);
+  assert.equal(deptSection.includes("scope === 'team'"), true);
+  assert.equal(deptSection.includes('.limit('), false);
+});
+
+test('LiveEmployeeDirectoryPanel populates department filter from server metadata instead of loaded pages', () => {
+  assert.equal(
+    panelSource.includes('setDepartments(Array.isArray(res.departments) ? res.departments : []);'),
+    true
+  );
+  assert.equal(panelSource.includes('knownDepartments'), false);
+});

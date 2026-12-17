@@ -83,6 +83,7 @@ import { mapAttendanceRow, mapCorrectionRow } from '../../supabase/functions/_sh
 import {
   encodeKeysetCursor,
   escapePostgrestIlikePattern,
+  extractSortedDepartments,
   paginateKeysetRows,
   parseKeysetCursor,
   quotePostgrestValue,
@@ -379,4 +380,21 @@ Deno.test('keysetCursor rejects mismatched sort modes and traverses descending d
 
   assertEquals(guard, 3);
   assertEquals(collectedIds, joiningDataset.map((d) => d.id));
+});
+
+Deno.test('extractSortedDepartments returns complete sorted departments independent of page/search/status', () => {
+  const allScopedRows = [
+    { id: '00000000-0000-0000-0000-000000000001', department: 'Engineering', status: 'ACTIVE' },
+    { id: '00000000-0000-0000-0000-000000000002', department: 'Engineering', status: 'ACTIVE' },
+    { id: '00000000-0000-0000-0000-000000000003', department: '  Security ', status: 'ON_NOTICE' },
+    { id: '00000000-0000-0000-0000-000000000004', department: 'Finance', status: 'INACTIVE' },
+    { id: '00000000-0000-0000-0000-000000000005', department: '', status: 'ACTIVE' },
+    { id: '00000000-0000-0000-0000-000000000006', department: null, status: 'ACTIVE' },
+  ];
+
+  // Even when pageSize=2 only returns Engineering on page 1 or status=ACTIVE excludes Finance/Security,
+  // extractSortedDepartments over the scope-filtered metadata returns all non-empty departments.
+  const page1 = paginateKeysetRows(allScopedRows.slice(0, 3), 2, (r) => r.department ?? '');
+  assertEquals(page1.items.length, 2);
+  assertEquals(extractSortedDepartments(allScopedRows), ['Engineering', 'Finance', 'Security']);
 });

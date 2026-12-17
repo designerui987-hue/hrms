@@ -107,7 +107,7 @@ export function LiveEmployeeDirectoryPanel({
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState<EmploymentStatus | 'ALL'>('ALL');
   const [sortBy, setSortBy] = useState<EmployeeSortField>('name_asc');
-  const [knownDepartments, setKnownDepartments] = useState<string[]>([]);
+  const [departments, setDepartments] = useState<string[]>([]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -164,11 +164,7 @@ export function LiveEmployeeDirectoryPanel({
         })
       );
       setEmployees(res.employees);
-      setKnownDepartments((prev) =>
-        Array.from(
-          new Set([...prev, ...res.employees.map((e) => e.department).filter(Boolean)])
-        ).sort()
-      );
+      setDepartments(Array.isArray(res.departments) ? res.departments : []);
       setScope(res.scope);
       setNextCursor(res.nextCursor);
       setHasMore(res.hasMore);
@@ -205,11 +201,9 @@ export function LiveEmployeeDirectoryPanel({
         const seen = new Set(prev.map((e) => e.employeeId));
         return [...prev, ...res.employees.filter((e) => !seen.has(e.employeeId))];
       });
-      setKnownDepartments((prev) =>
-        Array.from(
-          new Set([...prev, ...res.employees.map((e) => e.department).filter(Boolean)])
-        ).sort()
-      );
+      if (Array.isArray(res.departments)) {
+        setDepartments(res.departments);
+      }
       setNextCursor(res.nextCursor);
       setHasMore(res.hasMore);
     } catch (err) {
@@ -218,8 +212,6 @@ export function LiveEmployeeDirectoryPanel({
       setLoadingMore(false);
     }
   };
-
-  const departments = knownDepartments;
 
   const visibleEmployees = employees;
 

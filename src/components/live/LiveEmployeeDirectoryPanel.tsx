@@ -321,8 +321,8 @@ export function LiveEmployeeDirectoryPanel({
       header: 'Account Link',
       align: 'right',
       render: (e) => (
-        <StatusLabel tone={e.userUid ? 'ok' : 'muted'}>
-          {e.userUid ? 'LINKED' : 'UNINVITED'}
+        <StatusLabel tone={e.accountLinked ? 'ok' : 'muted'}>
+          {e.accountLinked ? 'LINKED' : 'UNINVITED'}
         </StatusLabel>
       ),
     },
@@ -671,8 +671,8 @@ export function LiveEmployeeDirectoryPanel({
               <div className="border border-[#e6e7ea] p-3 bg-[#fafbfc]">
                 <div className="text-[11px] uppercase text-[#7b7f8a]">Login Account Link</div>
                 <div className="mt-1">
-                  <StatusLabel tone={selected.userUid ? 'ok' : 'muted'}>
-                    {selected.userUid ? 'LINKED' : 'NOT INVITED'}
+                  <StatusLabel tone={selected.accountLinked ? 'ok' : 'muted'}>
+                    {selected.accountLinked ? 'LINKED' : 'NOT INVITED'}
                   </StatusLabel>
                 </div>
               </div>
@@ -837,7 +837,7 @@ export function LiveEmployeeDirectoryPanel({
               </div>
             )}
 
-            {!selected.userUid && canInvite && onNavigateToInvitations && (
+            {!selected.accountLinked && canInvite && onNavigateToInvitations && (
               <div className="border-t border-[#e6e7ea] pt-4">
                 <button
                   type="button"

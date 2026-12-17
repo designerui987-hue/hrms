@@ -142,3 +142,12 @@
 - **Keyset Cursor Contract (`_shared/keysetCursor.ts`):**
   - Base64url JSON `{ v: 1, s: sortValue, i: uuid }`, validated strictly (`400` on malformed/invalid cursors), generated from `items[items.length - 1]`, returning `{ ..., nextCursor, hasMore }`.
   - Unique `id` tie-breakers added: `(display_name ASC, id ASC)` for `listEmployees`, `(work_date DESC, id DESC)` for `listAttendanceRecords`, `(created_at DESC, id DESC)` for `listAttendanceCorrections`, `listLeaveRequests`, `listEmployeeInvitations`.
+
+
+---
+
+## 7. Phase 2F.6.4 Final DTO Security Hardening (`fix/phase-2f64-final-batch1a-dto`)
+- **`mapLeaveRequestRow` & `listLeaveRequests`:** Gated `reviewComment` alongside `cancellationReason` so `MANAGER` cannot read internal review comments or cancellation reasons on other employees' requests (preserved for HR and `self`).
+- **`mapCorrectionRow` & `listAttendanceCorrections`:** Implemented role- and status-aware projections: HR and `self` receive `reviewReason`, `originalSnapshot`, and `appliedSnapshot`; `MANAGER` on non-self rows receives `originalSnapshot` only while `status === 'PENDING'` (for review) and never sees `reviewReason` or `appliedSnapshot`.
+- **`mapLeaveBalanceRow` & `mapHolidayRow`:** Removed `updatedByUid` and `createdByUid` internal Auth UIDs from client-facing DTOs.
+- **`EmployeeDirectoryDto` (`src/services/employeeMasterService.ts`):** Removed obsolete `userUid` and `photoPath` fields and made `managerId?: string | null` optional.

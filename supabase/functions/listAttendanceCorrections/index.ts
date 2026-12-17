@@ -21,8 +21,9 @@ Deno.serve(async (req: Request) => {
   const pageSize = Math.min(Math.max(Math.trunc(Number(body.pageSize ?? 50)) || 50, 1), 100);
   const status = typeof body.status === 'string' && body.status !== 'ALL' ? body.status : null;
 
+  const isHr = isHrOrAdmin(caller.role) || caller.role === 'HR_EXECUTIVE';
   let scope: 'organization' | 'team' | 'self' = 'self';
-  if (isHrOrAdmin(caller.role) || caller.role === 'HR_EXECUTIVE') {
+  if (isHr) {
     scope = 'organization';
   } else if (caller.role === 'MANAGER') {
     scope = 'team';
@@ -71,7 +72,15 @@ Deno.serve(async (req: Request) => {
   const { items, nextCursor, hasMore } = paginateKeysetRows(rows, pageSize, (r) => String(r.created_at ?? ''));
 
   return jsonResponse({
-    corrections: items.map(mapCorrectionRow),
+    corrections: items.map((row) => {
+      const isSelf = String(row.employee_id) === caller.employeeId;
+      const canSeeFull = isHr || isSelf;
+      return mapCorrectionRow(row, {
+        includeReviewReason: canSeeFull,
+        includeAppliedSnapshot: canSeeFull,
+        includeOriginalSnapshot: canSeeFull || String(row.status) === 'PENDING',
+      });
+    }),
     nextCursor,
     hasMore,
     scope,

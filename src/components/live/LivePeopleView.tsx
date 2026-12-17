@@ -35,7 +35,7 @@ import {
 import { getAssignableRoles } from '../../services/provisioningPolicy';
 import { isSupabaseStorageConfigured } from '../../lib/supabase';
 import {
-  EmployeeDirectoryDto,
+  SelfEmployeeProfileDto,
   callListEmployees,
   callUpdateOwnPersonalProfile,
 } from '../../services/employeeMasterService';
@@ -115,7 +115,7 @@ export function LivePeopleView({ userProfile, onNavigate }: LivePeopleViewProps)
   const [actionBanner, setActionBanner] = useState<string | null>(null);
 
   // Self-service Employee Master Record state (for self_only roles)
-  const [selfEmployee, setSelfEmployee] = useState<EmployeeDirectoryDto | null>(null);
+  const [selfEmployee, setSelfEmployee] = useState<SelfEmployeeProfileDto | null>(null);
   const [selfEmployeeLoading, setSelfEmployeeLoading] = useState(liveScope === 'self_only');
   const [selfPhotoUrl, setSelfPhotoUrl] = useState<string | null>(null);
   const storageConfigured = isSupabaseStorageConfigured();

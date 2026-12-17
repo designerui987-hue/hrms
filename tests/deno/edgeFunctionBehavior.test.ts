@@ -86,7 +86,12 @@ import {
   parseKeysetCursor,
   quotePostgrestValue,
 } from '../../supabase/functions/_shared/keysetCursor.ts';
-import { mapLeaveRequestRow, mapOnLeaveTodaySummary } from '../../supabase/functions/_shared/leaveMappers.ts';
+import {
+  mapHolidayRow,
+  mapLeaveBalanceRow,
+  mapLeaveRequestRow,
+  mapOnLeaveTodaySummary,
+} from '../../supabase/functions/_shared/leaveMappers.ts';
 
 Deno.test('keysetCursor encodes, validates, and paginates without using look-ahead record', () => {
   const rows = [
@@ -199,14 +204,83 @@ Deno.test('data-minimization mappers strip internal UIDs, idempotency keys, and 
       days: 1,
       leave_year: 2026,
       reason: 'Family event',
+      review_comment: 'Internal HR review note',
       cancellation_reason: 'Private medical',
       status: 'CANCELLED',
     },
-    { includeCancellationReason: false }
+    { includeCancellationReason: false, includeReviewComment: false }
   );
   assertEquals('requesterUid' in leaveMgrDto, false);
   assertEquals('idempotencyKey' in leaveMgrDto, false);
   assertEquals('cancellationReason' in leaveMgrDto, false);
+  assertEquals('reviewComment' in leaveMgrDto, false);
+
+  const leaveSelfDto = mapLeaveRequestRow(
+    {
+      leave_id: 'l1',
+      tenant_id: 't1',
+      employee_id: 'E1',
+      leave_type: 'PL',
+      from_date: '2026-12-20',
+      to_date: '2026-12-20',
+      day_unit: 'FULL_DAY',
+      days: 1,
+      leave_year: 2026,
+      reason: 'Family event',
+      review_comment: 'Approved by HR',
+      cancellation_reason: 'Plans changed',
+      status: 'CANCELLED',
+    },
+    { includeCancellationReason: true, includeReviewComment: true }
+  );
+  assertEquals(leaveSelfDto.reviewComment, 'Approved by HR');
+  assertEquals(leaveSelfDto.cancellationReason, 'Plans changed');
+
+  const balDto = mapLeaveBalanceRow({
+    balance_id: 'b1',
+    tenant_id: 't1',
+    employee_id: 'E1',
+    leave_year: 2026,
+    entitlements: {},
+    updated_at: '2026-12-17T00:00:00Z',
+    updated_by_uid: 'secret-hr-uid',
+  }) as Record<string, unknown>;
+  assertEquals('updatedByUid' in balDto, false);
+
+  const holDto = mapHolidayRow({
+    holiday_id: 'h1',
+    tenant_id: 't1',
+    date: '2026-01-26',
+    name: 'Republic Day',
+    state: 'ALL',
+    optional: false,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    created_by_uid: 'secret-hr-uid',
+  }) as Record<string, unknown>;
+  assertEquals('createdByUid' in holDto, false);
+
+  const corrMgrPendingDto = mapCorrectionRow(
+    {
+      correction_id: 'c2',
+      attendance_id: 'att_2',
+      tenant_id: 't1',
+      employee_id: 'E1',
+      work_date: '2026-12-17',
+      original_snapshot: { attendanceStatus: 'ABSENT' },
+      requested_check_in_at: '2026-12-17T04:00:00Z',
+      requested_check_out_at: '2026-12-17T12:00:00Z',
+      requested_status: 'PRESENT',
+      reason: 'Forgot',
+      review_reason: 'Private HR note',
+      applied_snapshot: { attendanceStatus: 'PRESENT' },
+      status: 'PENDING',
+    },
+    { includeReviewReason: false, includeAppliedSnapshot: false, includeOriginalSnapshot: true }
+  );
+  assertEquals('reviewReason' in corrMgrPendingDto, false);
+  assertEquals('appliedSnapshot' in corrMgrPendingDto, false);
+  assertEquals('originalSnapshot' in corrMgrPendingDto, true);
 
   const onLeave = mapOnLeaveTodaySummary({
     leave_id: 'l1',
@@ -223,4 +297,37 @@ Deno.test('data-minimization mappers strip internal UIDs, idempotency keys, and 
   }) as Record<string, unknown>;
   assertEquals('reason' in onLeave, false);
   assertEquals('reviewComment' in onLeave, false);
+});
+
+Deno.test('keysetCursor traverses multi-page duplicate sort values with zero duplicates or skips', () => {
+  const dataset = [
+    { id: '00000000-0000-0000-0000-000000000001', display_name: 'Asha Rao' },
+    { id: '00000000-0000-0000-0000-000000000002', display_name: 'Asha Rao' },
+    { id: '00000000-0000-0000-0000-000000000003', display_name: 'Asha Rao' },
+    { id: '00000000-0000-0000-0000-000000000004', display_name: 'Vikram Sen' },
+    { id: '00000000-0000-0000-0000-000000000005', display_name: 'Vikram Sen' },
+  ];
+
+  const collectedIds: string[] = [];
+  let cursor: string | null = null;
+  let guard = 0;
+
+  while (guard < 10) {
+    const parsed = cursor ? parseKeysetCursor(cursor, 'text') : null;
+    const filtered: typeof dataset = parsed && parsed.ok
+      ? dataset.filter(
+          (r) =>
+            r.display_name > parsed.cursor.sortValue ||
+            (r.display_name === parsed.cursor.sortValue && r.id > parsed.cursor.id)
+        )
+      : dataset;
+    const page = paginateKeysetRows(filtered.slice(0, 3), 2, (r) => r.display_name);
+    for (const item of page.items) collectedIds.push(item.id);
+    cursor = page.nextCursor;
+    guard += 1;
+    if (!cursor) break;
+  }
+
+  assertEquals(guard, 3);
+  assertEquals(collectedIds, dataset.map((d) => d.id));
 });

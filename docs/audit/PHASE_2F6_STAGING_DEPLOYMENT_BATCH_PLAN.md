@@ -107,3 +107,9 @@ Original Batch 1 mixed low-sensitivity directory/attendance/leave reads with com
 
 ## Phase 2F.6.3 Status — Batch 1A Ready for Staging Review
 All Batch 1A security/data-minimization and keyset-pagination backlog items are now implemented and verified in `fix/phase-2f63-batch1a-minimization-pagination` (PR pending review; not yet deployed to staging `tqphoygneegkuvrruxxf`). Remaining staging verification blockers after Batch 1A deployment: `STAGING_CROSS_TENANT_*` fixtures, `STAGING_INACTIVE_USER_*` / `STAGING_INACTIVE_TENANT_*`, `STAGING_EXPIRED_JWT`, and a separate `PAYROLL_REVIEWER` account for Batch 5.
+
+
+---
+
+## Phase 2F.6.4 Status — Final Batch 1A DTO Hardening Complete
+All post-merge DTO findings (`reviewComment` gating, role-aware `mapCorrectionRow` snapshots/reviewReason, removal of `updatedByUid`/`createdByUid` from leave balance/holiday DTOs, and `EmployeeDirectoryDto` alignment) are implemented and verified in `fix/phase-2f64-final-batch1a-dto`. Ready for PR review and approved Batch 1A staging deployment (`tqphoygneegkuvrruxxf`).

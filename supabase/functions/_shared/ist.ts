@@ -82,14 +82,20 @@ export function mapAttendanceRow(
   };
 }
 
-export function mapCorrectionRow(row: Record<string, unknown>) {
-  return {
+export function mapCorrectionRow(
+  row: Record<string, unknown>,
+  options: {
+    includeReviewReason?: boolean;
+    includeOriginalSnapshot?: boolean;
+    includeAppliedSnapshot?: boolean;
+  } = {}
+) {
+  const dto: Record<string, unknown> = {
     correctionId: row.correction_id,
     attendanceId: row.attendance_id,
     tenantId: row.tenant_id,
     employeeId: row.employee_id,
     workDate: row.work_date,
-    originalSnapshot: row.original_snapshot,
     requestedCheckInAt: row.requested_check_in_at,
     requestedCheckOutAt: row.requested_check_out_at,
     requestedStatus: row.requested_status,
@@ -99,7 +105,15 @@ export function mapCorrectionRow(row: Record<string, unknown>) {
     updatedAt: row.updated_at,
     reviewedByRole: row.reviewed_by_role ?? null,
     reviewedAt: row.reviewed_at ?? null,
-    reviewReason: row.review_reason ?? null,
-    appliedSnapshot: row.applied_snapshot ?? null,
   };
+  if (options.includeOriginalSnapshot !== false) {
+    dto.originalSnapshot = row.original_snapshot;
+  }
+  if (options.includeReviewReason !== false) {
+    dto.reviewReason = row.review_reason ?? null;
+  }
+  if (options.includeAppliedSnapshot !== false) {
+    dto.appliedSnapshot = row.applied_snapshot ?? null;
+  }
+  return dto;
 }

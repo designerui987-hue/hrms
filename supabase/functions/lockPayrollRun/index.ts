@@ -1,17 +1,17 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   jsonResponse,
+  sanitizeDbError,
   verifyCaller,
   writeAuditLog,
 } from '../_shared/auth.ts';
 import { isPayrollReviewerRole, mapPayrollRunRow } from '../_shared/payrollMappers.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -41,9 +41,8 @@ Deno.serve(async (req: Request) => {
   });
 
   if (rpcErr || !updated) {
-    const msg = rpcErr?.message ?? 'Failed to lock payroll run.';
-    const status = /NOT_FOUND/i.test(msg) ? 404 : /INVALID_STAGE/i.test(msg) ? 409 : 500;
-    return errorResponse(msg, status);
+    const safe = sanitizeDbError(rpcErr, 'Failed to lock payroll run.', 500);
+    return errorResponse(safe.message, safe.status);
   }
 
   try {

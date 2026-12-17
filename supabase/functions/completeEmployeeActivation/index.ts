@@ -1,11 +1,10 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { corsHeaders, errorResponse, jsonResponse, writeAuditLog } from '../_shared/auth.ts';
+import { errorResponse, handleCorsAndMethod, jsonResponse, writeAuditLog } from '../_shared/auth.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const authHeader = req.headers.get('Authorization');
   if (!authHeader?.startsWith('Bearer ')) {
@@ -15,6 +14,10 @@ Deno.serve(async (req: Request) => {
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+
+  if (!supabaseUrl || !anonKey || !serviceRoleKey) {
+    return errorResponse('Server Supabase environment variables are not configured.', 500);
+  }
 
   const userClient = createClient(supabaseUrl, anonKey, {
     global: { headers: { Authorization: authHeader } },
@@ -64,6 +67,20 @@ Deno.serve(async (req: Request) => {
     return errorResponse('Invitation has expired.', 400);
   }
 
+  if (inv.role === 'SUPER_ADMIN') {
+    return errorResponse('Platform Super Admin role cannot be activated via tenant invitation.', 403);
+  }
+
+  const { data: tenant, error: tenantErr } = await adminClient
+    .from('tenants')
+    .select('id, status')
+    .eq('id', inv.tenant_id)
+    .maybeSingle();
+
+  if (tenantErr || !tenant || tenant.status !== 'ACTIVE') {
+    return errorResponse('Tenant is inactive or suspended.', 403);
+  }
+
   const { data: emp } = await adminClient
     .from('employees')
     .select('display_name')
@@ -83,18 +100,26 @@ Deno.serve(async (req: Request) => {
     status: 'ACTIVE',
   });
 
-  if (userInsErr) return errorResponse(userInsErr.message, 400);
+  if (userInsErr) return errorResponse('Unable to complete account activation.', 400);
 
-  await adminClient
+  const { error: empUpdErr } = await adminClient
     .from('employees')
     .update({ user_uid: authData.user.id })
     .eq('tenant_id', inv.tenant_id)
     .eq('employee_id', inv.employee_id);
 
-  await adminClient
+  if (empUpdErr) {
+    return errorResponse('Account activated, but employee profile linking failed.', 500);
+  }
+
+  const { error: invUpdErr } = await adminClient
     .from('invitations')
     .update({ status: 'ACCEPTED', accepted_at: new Date().toISOString() })
     .eq('id', inv.id);
+
+  if (invUpdErr) {
+    return errorResponse('Account activated, but invitation status update failed.', 500);
+  }
 
   await writeAuditLog(adminClient, {
     tenantId: inv.tenant_id,

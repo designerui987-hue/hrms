@@ -1,10 +1,11 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { isValidIsoDate } from '../_shared/ist.ts';
 import { canViewAllPayrollRole, isPayrollMakerRole, roundCurrency } from '../_shared/payrollMappers.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
   const { adminClient, caller } = verified;
@@ -39,7 +40,7 @@ Deno.serve(async (req: Request) => {
   }
 
   if (!isPayrollMakerRole(caller.role)) {
-    return errorResponse('Only Payroll Admin, Super Admin, or Tenant Owner can modify salary components.', 403);
+    return errorResponse('Only Payroll Admin or Tenant Owner can modify salary components.', 403);
   }
 
   if (action === 'TOGGLE_STATUS') {
@@ -140,7 +141,8 @@ Deno.serve(async (req: Request) => {
       .single();
 
     if (error || !saved) {
-      return errorResponse(error?.message || 'Failed to save salary component.', 400);
+      const safe = sanitizeDbError(error, 'Failed to save salary component.');
+      return errorResponse(safe.message, safe.status);
     }
 
     try {

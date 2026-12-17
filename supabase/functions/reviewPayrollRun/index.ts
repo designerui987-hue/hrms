@@ -1,17 +1,17 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   jsonResponse,
+  sanitizeDbError,
   verifyCaller,
   writeAuditLog,
 } from '../_shared/auth.ts';
 import { isPayrollReviewerRole, mapPayrollRunRow } from '../_shared/payrollMappers.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -47,7 +47,7 @@ Deno.serve(async (req: Request) => {
   });
 
   if (rpcErr || !updated) {
-    const msg = rpcErr?.message ?? 'Failed to record payroll review decision.';
+    const msg = rpcErr?.message ?? '';
     if (/MAKER_CHECKER_VIOLATION/i.test(msg)) {
       try {
         await writeAuditLog(adminClient, {
@@ -64,10 +64,11 @@ Deno.serve(async (req: Request) => {
       } catch (auditErr) {
         console.error('[reviewPayrollRun] denied audit write failed:', auditErr);
       }
-      return errorResponse(msg, 403);
+      const safeMc = sanitizeDbError(rpcErr, 'Separation of duties violation.', 403);
+      return errorResponse(safeMc.message, 403);
     }
-    const status = /NOT_FOUND/i.test(msg) ? 404 : /INVALID_STAGE/i.test(msg) ? 409 : 500;
-    return errorResponse(msg, status);
+    const safe = sanitizeDbError(rpcErr, 'Failed to record payroll review decision.', 500);
+    return errorResponse(safe.message, safe.status);
   }
 
   try {

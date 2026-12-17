@@ -1,9 +1,11 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, isHrOrAdmin, jsonResponse, verifyCaller } from '../_shared/auth.ts';
+import { corsHeaders, errorResponse, handleCorsAndMethod, isHrOrAdmin, jsonResponse, verifyCaller } from '../_shared/auth.ts';
 import { getServerIstDate, isValidIsoDate, mapAttendanceRow } from '../_shared/ist.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -76,7 +78,7 @@ Deno.serve(async (req: Request) => {
   if (status) query = query.eq('attendance_status', status);
 
   const { data, error } = await query;
-  if (error) return errorResponse(error.message || 'Unable to list attendance records.', 400);
+  if (error) return errorResponse('Unable to list attendance records.', 400);
 
   const rows = (data ?? []) as Record<string, unknown>[];
   return jsonResponse({

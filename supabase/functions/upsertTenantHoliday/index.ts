@@ -2,6 +2,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
   corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
   verifyCaller,
@@ -12,6 +13,8 @@ import { mapHolidayRow } from '../_shared/leaveMappers.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -54,7 +57,7 @@ Deno.serve(async (req: Request) => {
     .select('*')
     .single();
 
-  if (upsertErr || !saved) return errorResponse(upsertErr?.message || 'Unable to save holiday.', 400);
+  if (upsertErr || !saved) return errorResponse('Unable to save holiday.', 400);
 
   await writeAuditLog(adminClient, {
     tenantId: caller.tenantId,

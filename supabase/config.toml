@@ -1,0 +1,131 @@
+# VetanOS HRMS — Supabase Edge Function Configuration
+# Every Edge Function requires JWT verification by default (verify_jwt = true).
+
+[functions.applyLeave]
+verify_jwt = true
+
+[functions.attendanceCheckIn]
+verify_jwt = true
+
+[functions.attendanceCheckOut]
+verify_jwt = true
+
+[functions.bulkImportEmployees]
+verify_jwt = true
+
+[functions.calculatePayrollRun]
+verify_jwt = true
+
+[functions.cancelLeave]
+verify_jwt = true
+
+[functions.completeEmployeeActivation]
+verify_jwt = true
+
+[functions.createEmployee]
+verify_jwt = true
+
+[functions.deleteTenantHoliday]
+verify_jwt = true
+
+[functions.exportPayrollRun]
+verify_jwt = true
+
+[functions.getAttendanceSummary]
+verify_jwt = true
+
+[functions.getAuditLogDetails]
+verify_jwt = true
+
+[functions.getLeaveDashboard]
+verify_jwt = true
+
+[functions.getPayrollDashboard]
+verify_jwt = true
+
+[functions.inviteEmployee]
+verify_jwt = true
+
+[functions.listAttendanceCorrections]
+verify_jwt = true
+
+[functions.listAttendanceRecords]
+verify_jwt = true
+
+[functions.listAuditLogs]
+verify_jwt = true
+
+[functions.listEmployeeInvitations]
+verify_jwt = true
+
+[functions.listEmployees]
+verify_jwt = true
+
+[functions.listLeaveRequests]
+verify_jwt = true
+
+[functions.listLeaveTypes]
+verify_jwt = true
+
+[functions.listPayrollRuns]
+verify_jwt = true
+
+[functions.listPayslips]
+verify_jwt = true
+
+[functions.listSalaryStructures]
+verify_jwt = true
+
+[functions.lockPayrollRun]
+verify_jwt = true
+
+[functions.manageSalaryComponents]
+verify_jwt = true
+
+[functions.manageSalaryTemplates]
+verify_jwt = true
+
+[functions.preparePayrollRun]
+verify_jwt = true
+
+[functions.provisionEmployeeAccount]
+verify_jwt = true
+
+[functions.requestAttendanceCorrection]
+verify_jwt = true
+
+[functions.resendEmployeeInvitation]
+verify_jwt = true
+
+[functions.reviewAttendanceCorrection]
+verify_jwt = true
+
+[functions.reviewLeaveRequest]
+verify_jwt = true
+
+[functions.reviewPayrollRun]
+verify_jwt = true
+
+[functions.revokeEmployeeInvitation]
+verify_jwt = true
+
+[functions.submitPayrollForReview]
+verify_jwt = true
+
+[functions.updateEmployee]
+verify_jwt = true
+
+[functions.updateEmployeeAccountStatus]
+verify_jwt = true
+
+[functions.updateOwnPersonalProfile]
+verify_jwt = true
+
+[functions.upsertLeaveEntitlement]
+verify_jwt = true
+
+[functions.upsertSalaryStructure]
+verify_jwt = true
+
+[functions.upsertTenantHoliday]
+verify_jwt = true

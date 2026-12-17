@@ -1,5 +1,5 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, isHrOrAdmin, jsonResponse, verifyCaller } from '../_shared/auth.ts';
+import { errorResponse, handleCorsAndMethod, isHrOrAdmin, jsonResponse, verifyCaller } from '../_shared/auth.ts';
 
 function toDto(row: Record<string, unknown>) {
   return {
@@ -30,9 +30,8 @@ function toDto(row: Record<string, unknown>) {
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -76,7 +75,7 @@ Deno.serve(async (req: Request) => {
   if (employmentStatus) query = query.eq('employment_status', employmentStatus);
 
   const { data, error } = await query;
-  if (error) return errorResponse(error.message || 'Unable to list employees.', 400);
+  if (error) return errorResponse('Unable to list employees.', 400);
 
   const rows = (data ?? []) as Record<string, unknown>[];
   const hasMore = rows.length > pageSize;

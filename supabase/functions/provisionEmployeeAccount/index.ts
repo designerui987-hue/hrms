@@ -1,10 +1,11 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
   canCallerAssignRole,
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
+  sanitizeDbError,
   SUPPORTED_ROLES,
   verifyCaller,
   writeAuditLog,
@@ -19,9 +20,8 @@ function generateTempPassword(): string {
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -80,9 +80,11 @@ Deno.serve(async (req: Request) => {
   });
 
   if (authErr || !createdAuth.user) {
-    const msg = authErr?.message || 'Unable to create auth user.';
-    const isDup = /already|exists|registered/i.test(msg);
-    return errorResponse(msg, isDup ? 409 : 400);
+    const isDup = /already|exists|registered/i.test(authErr?.message ?? '');
+    return errorResponse(
+      isDup ? 'An account with this company email already exists.' : 'Unable to create authentication user.',
+      isDup ? 409 : 400
+    );
   }
 
   const newUid = createdAuth.user.id;
@@ -98,7 +100,8 @@ Deno.serve(async (req: Request) => {
 
   if (insertErr) {
     await adminClient.auth.admin.deleteUser(newUid);
-    return errorResponse(insertErr.message || 'Failed to create user profile.', 400);
+    const safe = sanitizeDbError(insertErr, 'Failed to create user profile.');
+    return errorResponse(safe.message, safe.status);
   }
 
   await writeAuditLog(adminClient, {

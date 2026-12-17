@@ -1,9 +1,11 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { corsHeaders, errorResponse, handleCorsAndMethod, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { getServerIstDate, isValidIsoDate, mapAttendanceRow } from '../_shared/ist.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -75,7 +77,7 @@ Deno.serve(async (req: Request) => {
     .single();
 
   if (updErr || !updated) {
-    return errorResponse(updErr?.message || 'Unable to record check-out.', 400);
+    return errorResponse('Unable to record check-out.', 400);
   }
 
   await writeAuditLog(adminClient, {

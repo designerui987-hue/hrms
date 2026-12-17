@@ -1,5 +1,5 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, jsonResponse, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
+import { errorResponse, handleCorsAndMethod, jsonResponse, sanitizeDbError, verifyCaller, writeAuditLog } from '../_shared/auth.ts';
 import { isValidIsoDate } from '../_shared/ist.ts';
 import {
   dateRangesOverlap,
@@ -15,7 +15,8 @@ function dayBeforeIso(isoDate: string): string {
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
   const { adminClient, caller } = verified;
@@ -136,8 +137,8 @@ Deno.serve(async (req: Request) => {
     .single();
 
   if (insErr || !inserted) {
-    const isOverlap = /overlapping/i.test(insErr?.message ?? '');
-    return errorResponse(insErr?.message || 'Unable to save salary structure.', isOverlap ? 409 : 400);
+    const safe = sanitizeDbError(insErr, 'Unable to save salary structure.');
+    return errorResponse(safe.message, safe.status);
   }
 
   try {

@@ -1,10 +1,12 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import { corsHeaders, errorResponse, isHrOrAdmin, jsonResponse, verifyCaller } from '../_shared/auth.ts';
+import { corsHeaders, errorResponse, handleCorsAndMethod, isHrOrAdmin, jsonResponse, verifyCaller } from '../_shared/auth.ts';
 import { getServerIstDate, isValidIsoDate } from '../_shared/ist.ts';
 import { mapLeaveRequestRow } from '../_shared/leaveMappers.ts';
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
@@ -57,7 +59,7 @@ Deno.serve(async (req: Request) => {
   if (toDate) query = query.lte('to_date', toDate);
 
   const { data, error } = await query;
-  if (error) return errorResponse(error.message || 'Unable to list leave requests.', 400);
+  if (error) return errorResponse('Unable to list leave requests.', 400);
 
   const rows = (data ?? []) as Record<string, unknown>[];
   return jsonResponse({

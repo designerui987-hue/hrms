@@ -1,23 +1,22 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
-  corsHeaders,
   errorResponse,
+  handleCorsAndMethod,
   isTenantOwnerOrAdmin,
   jsonResponse,
   verifyCaller,
 } from '../_shared/auth.ts';
 
 Deno.serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+  const preflight = handleCorsAndMethod(req);
+  if (preflight) return preflight;
 
   const verified = await verifyCaller(req);
   if (verified instanceof Response) return verified;
   const { adminClient, caller } = verified;
 
   if (!isTenantOwnerOrAdmin(caller.role)) {
-    return errorResponse('Only Tenant Owner, Super Admin, or Tenant Admin can view audit log details.', 403);
+    return errorResponse('Only Tenant Owner or Tenant Admin can view audit log details.', 403);
   }
 
   let body: Record<string, unknown>;

@@ -381,6 +381,31 @@ begin
   exception when others then
     if sqlerrm not like '%USER_EMAIL_ALREADY_ACTIVE%' and sqlerrm not like '%INVITATION_NOT_FOUND%' then raise; end if;
   end;
+  -- 10. Phase 2F.5.5 leave_types.is_paid schema & RLS isolation verification
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'leave_types'
+      and column_name = 'is_paid'
+      and data_type = 'boolean'
+      and is_nullable = 'NO'
+  ) then
+    raise exception 'SCHEMA_FAIL: public.leave_types.is_paid (boolean NOT NULL) missing';
+  end if;
+
+  insert into public.leave_types (tenant_id, code, name, is_paid, allow_half_day, allow_negative_balance, is_active) values
+    ('tenant-a', 'PL', 'Privilege Leave', true, true, false, true),
+    ('tenant-b', 'LOP', 'Loss of Pay', false, true, true, true);
+
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', u_emp_a1::text, true);
+  select count(*) into v_cnt from public.leave_types;
+  if v_cnt <> 1 then raise exception 'RLS_FAIL: EMP_1 expected 1 leave_type, got %', v_cnt; end if;
+
+  perform set_config('request.jwt.claim.sub', u_super::text, true);
+  select count(*) into v_cnt from public.leave_types;
+  if v_cnt <> 0 then raise exception 'RLS_FAIL: SUPER_ADMIN expected 0 leave_types, got %', v_cnt; end if;
+  reset role;
 end $$;
 
 rollback;

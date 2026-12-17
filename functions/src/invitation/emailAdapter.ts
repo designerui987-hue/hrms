@@ -26,7 +26,8 @@ export function createWebhookEmailDeliveryAdapter(
   explicitApiKey?: string
 ): EmailDeliveryAdapter {
   return async (payload: InvitationEmailPayload) => {
-    const webhookUrl = process.env.VETANOS_EMAIL_WEBHOOK_URL?.trim();
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+    const webhookUrl = env.VETANOS_EMAIL_WEBHOOK_URL?.trim();
     if (!webhookUrl) {
       throw new ProvisioningError(
         'failed-precondition',
@@ -37,7 +38,7 @@ export function createWebhookEmailDeliveryAdapter(
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
-    const apiKey = (explicitApiKey ?? process.env.VETANOS_EMAIL_WEBHOOK_KEY)?.trim();
+    const apiKey = (explicitApiKey ?? env.VETANOS_EMAIL_WEBHOOK_KEY)?.trim();
     if (apiKey) {
       headers.Authorization = `Bearer ${apiKey}`;
     }

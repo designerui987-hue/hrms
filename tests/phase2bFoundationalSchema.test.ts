@@ -23,6 +23,7 @@ describe('VetanOS Phase 2B — Foundational Database Recovery Verification', () 
       '20261215180000_task07531_bulk_import_atomic.sql',
       '20261217133000_fix_payroll_rls_policies.sql',
       '20261217150000_phase_2f1_atomic_correction_and_activation_rpcs.sql',
+      '20261217170000_add_leave_types_is_paid.sql',
     ]);
   });
 

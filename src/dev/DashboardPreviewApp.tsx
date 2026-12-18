@@ -23,13 +23,14 @@ import {
   SegmentedControl,
   StatusLabel,
 } from '../components/ui';
-import {
-  PREVIEW_DASHBOARD_FIXTURES,
-  PREVIEW_ROLE_PROFILES,
-  type PreviewRole,
-} from './previewUtils';
+import { isEmployeesUiPreviewEnabled, PREVIEW_DASHBOARD_FIXTURES, PREVIEW_ROLE_PROFILES, type PreviewRole } from './previewUtils';
+import { EmployeesPreviewPanel } from './EmployeesPreviewPanel';
 
-export function DashboardPreviewApp() {
+export function DashboardPreviewApp({
+  initialModule = isEmployeesUiPreviewEnabled() ? 'people' : 'dashboard',
+}: {
+  initialModule?: 'dashboard' | 'people';
+} = {}) {
   const [previewRole, setPreviewRole] = useState<PreviewRole>('TENANT_ADMIN');
   const [range, setRange] = useState<'today' | 'week' | 'month'>('week');
 
@@ -81,6 +82,7 @@ export function DashboardPreviewApp() {
     <AuthContext.Provider value={previewAuthValue}>
       <PreviewShellInner
         previewRole={previewRole}
+        initialModule={initialModule}
         onChangeRole={(r) => setPreviewRole(r)}
         range={range}
         onChangeRange={setRange}
@@ -91,11 +93,13 @@ export function DashboardPreviewApp() {
 
 function PreviewShellInner({
   previewRole,
+  initialModule,
   onChangeRole,
   range,
   onChangeRange,
 }: {
   previewRole: PreviewRole;
+  initialModule: 'dashboard' | 'people';
   onChangeRole: (role: PreviewRole) => void;
   range: 'today' | 'week' | 'month';
   onChangeRange: (r: 'today' | 'week' | 'month') => void;
@@ -103,6 +107,13 @@ function PreviewShellInner({
   const profile = PREVIEW_ROLE_PROFILES[previewRole];
   const persona = useMemo(() => buildAuthenticatedPersona(profile), [profile]);
   const store = useHrmsStore({ mode: 'live', authenticatedPersona: persona });
+  const [initialized, setInitialized] = useState(false);
+  if (!initialized) {
+    setInitialized(true);
+    if (initialModule !== 'dashboard') {
+      store.setActiveModule(initialModule);
+    }
+  }
 
   const isEmployee = previewRole === 'EMPLOYEE';
   const showPayroll = previewRole === 'TENANT_ADMIN' || previewRole === 'PAYROLL_ADMIN';
@@ -151,7 +162,13 @@ function PreviewShellInner({
           store.pushToast('Preview Sign-Out', 'Supabase Auth is disabled in dev UI preview.')
         }
       >
-        {isLiveWorkspaceModule(store.activeModule) && store.activeModule !== 'dashboard' ? (
+        {store.activeModule === 'people' ? (
+          <EmployeesPreviewPanel
+            previewRole={previewRole}
+            viewerEmployeeId={profile.employeeId}
+            onNotify={(title, detail) => store.pushToast(title, detail)}
+          />
+        ) : isLiveWorkspaceModule(store.activeModule) && store.activeModule !== 'dashboard' ? (
           <Card variant="default" className="p-6 space-y-3 rounded-[10px]">
             <div className="text-[11px] uppercase tracking-[0.06em] text-[#2b8bf2] font-semibold">
               DEMO DATA · Module Preview

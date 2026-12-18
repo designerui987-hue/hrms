@@ -2,7 +2,10 @@ import { Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { AuthProvider } from './context/AuthContext.tsx';
-import { isDashboardUiPreviewEnabled } from './dev/previewUtils.ts';
+import {
+  isDashboardUiPreviewEnabled,
+  isEmployeesUiPreviewEnabled,
+} from './dev/previewUtils.ts';
 import './index.css';
 
 const DashboardPreviewApp = import.meta.env.DEV
@@ -11,7 +14,7 @@ const DashboardPreviewApp = import.meta.env.DEV
     )
   : null;
 
-const previewEnabled = isDashboardUiPreviewEnabled();
+const previewEnabled = isDashboardUiPreviewEnabled() || isEmployeesUiPreviewEnabled();
 
 createRoot(document.getElementById('root')!).render(
   previewEnabled && DashboardPreviewApp ? (

@@ -1,5 +1,14 @@
 import type { RoleCode } from '../data/vetanosSeed';
+import type {
+  AttendanceCorrectionDoc,
+  AttendanceRecordDoc,
+} from '../services/attendanceService';
 import type { EmployeeDirectoryDto } from '../services/employeeMasterService';
+import type {
+  LeaveBalanceDoc,
+  LeaveRequestDoc,
+  TenantHolidayDoc,
+} from '../services/leaveService';
 import type { UserProfile } from '../services/userProfileService';
 
 export function isDashboardUiPreviewEnabled(
@@ -20,6 +29,26 @@ export function isEmployeesUiPreviewEnabled(
   const rawSearch =
     search !== undefined ? search : typeof window !== 'undefined' ? window.location.search : '';
   return new URLSearchParams(rawSearch).get('uiPreview') === 'employees';
+}
+
+export function isAttendanceUiPreviewEnabled(
+  search?: string,
+  isDev: boolean = Boolean(import.meta.env?.DEV)
+): boolean {
+  if (!isDev) return false;
+  const rawSearch =
+    search !== undefined ? search : typeof window !== 'undefined' ? window.location.search : '';
+  return new URLSearchParams(rawSearch).get('uiPreview') === 'attendance';
+}
+
+export function isLeaveUiPreviewEnabled(
+  search?: string,
+  isDev: boolean = Boolean(import.meta.env?.DEV)
+): boolean {
+  if (!isDev) return false;
+  const rawSearch =
+    search !== undefined ? search : typeof window !== 'undefined' ? window.location.search : '';
+  return new URLSearchParams(rawSearch).get('uiPreview') === 'leave';
 }
 
 export type PreviewRole = 'TENANT_ADMIN' | 'HR_ADMIN' | 'MANAGER' | 'EMPLOYEE' | 'PAYROLL_ADMIN';
@@ -321,5 +350,210 @@ export const PREVIEW_EMPLOYEES_DATASET: EmployeeDirectoryDto[] = [
     accountLinked: false,
     createdAt: '2026-12-10T09:00:00.000Z',
     updatedAt: '2026-12-10T09:00:00.000Z',
+  },
+];
+
+export const PREVIEW_SHIFTS = [
+  {
+    id: 'sh-1',
+    name: 'IST General Shift',
+    timing: '09:30 – 18:30 IST',
+    graceMinutes: 15,
+    workingDays: 'Mon – Fri',
+  },
+  {
+    id: 'sh-2',
+    name: 'SRE Rotational Shift',
+    timing: '11:00 – 20:00 IST',
+    graceMinutes: 15,
+    workingDays: 'Mon – Fri',
+  },
+];
+
+export const PREVIEW_HOLIDAYS: TenantHolidayDoc[] = [
+  {
+    holidayId: 'hol-1',
+    tenantId: 'demo-preview-company',
+    date: '2026-12-25',
+    name: 'Christmas Day',
+    state: 'ALL',
+    optional: false,
+    createdByUid: 'demo-hr',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    holidayId: 'hol-2',
+    tenantId: 'demo-preview-company',
+    date: '2027-01-01',
+    name: 'New Year Day',
+    state: 'ALL',
+    optional: false,
+    createdByUid: 'demo-hr',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+export type PreviewAttendanceRecord = AttendanceRecordDoc & { workMode?: 'OFFICE' | 'WFH' };
+
+export const PREVIEW_ATTENDANCE_RECORDS: PreviewAttendanceRecord[] = [
+  {
+    attendanceId: 'att-1',
+    tenantId: 'demo-preview-company',
+    employeeId: 'EMP-1001',
+    userUid: 'preview-tenant-admin',
+    workDate: '2026-12-18',
+    checkInAt: '2026-12-18T03:55:00.000Z',
+    checkOutAt: null,
+    attendanceStatus: 'PRESENT',
+    source: 'WEB_SELF_SERVICE',
+    checkInState: 'CHECKED_IN',
+    workedMinutes: 0,
+    latestCorrectionId: null,
+    latestCorrectionStatus: null,
+    createdByUid: 'preview-tenant-admin',
+    updatedByUid: 'preview-tenant-admin',
+    workMode: 'OFFICE',
+    createdAt: '2026-12-18T03:55:00.000Z',
+    updatedAt: '2026-12-18T03:55:00.000Z',
+  },
+  {
+    attendanceId: 'att-2',
+    tenantId: 'demo-preview-company',
+    employeeId: 'EMP-1004',
+    userUid: 'preview-employee',
+    workDate: '2026-12-18',
+    checkInAt: '2026-12-18T04:20:00.000Z',
+    checkOutAt: null,
+    attendanceStatus: 'LATE',
+    source: 'WEB_SELF_SERVICE',
+    checkInState: 'CHECKED_IN',
+    workedMinutes: 0,
+    latestCorrectionId: null,
+    latestCorrectionStatus: null,
+    createdByUid: 'preview-employee',
+    updatedByUid: 'preview-employee',
+    workMode: 'WFH',
+    createdAt: '2026-12-18T04:20:00.000Z',
+    updatedAt: '2026-12-18T04:20:00.000Z',
+  },
+  {
+    attendanceId: 'att-3',
+    tenantId: 'demo-preview-company',
+    employeeId: 'EMP-1003',
+    userUid: 'preview-manager',
+    workDate: '2026-12-17',
+    checkInAt: '2026-12-17T03:50:00.000Z',
+    checkOutAt: '2026-12-17T12:55:00.000Z',
+    attendanceStatus: 'PRESENT',
+    source: 'WEB_SELF_SERVICE',
+    checkInState: 'CHECKED_OUT',
+    workedMinutes: 545,
+    latestCorrectionId: null,
+    latestCorrectionStatus: null,
+    createdByUid: 'preview-manager',
+    updatedByUid: 'preview-manager',
+    workMode: 'OFFICE',
+    createdAt: '2026-12-17T03:50:00.000Z',
+    updatedAt: '2026-12-17T12:55:00.000Z',
+  },
+];
+
+export const PREVIEW_ATTENDANCE_CORRECTIONS: AttendanceCorrectionDoc[] = [
+  {
+    correctionId: 'cor-1',
+    attendanceId: 'att-2',
+    tenantId: 'demo-preview-company',
+    employeeId: 'EMP-1004',
+    requesterUid: 'preview-employee',
+    workDate: '2026-12-17',
+    originalSnapshot: {
+      checkInAt: null,
+      checkOutAt: null,
+      attendanceStatus: 'ABSENT',
+      workedMinutes: 0,
+      checkInState: 'NOT_CHECKED_IN',
+    },
+    requestedCheckInAt: '2026-12-17T04:00:00.000Z',
+    requestedCheckOutAt: '2026-12-17T12:45:00.000Z',
+    requestedStatus: 'PRESENT',
+    reason: 'Worked remotely during sprint deployment; forgot to check in.',
+    status: 'PENDING',
+    reviewedByUid: null,
+    reviewedByRole: null,
+    reviewedAt: null,
+    reviewReason: null,
+    appliedSnapshot: null,
+    createdAt: '2026-12-17T14:00:00.000Z',
+    updatedAt: '2026-12-17T14:00:00.000Z',
+  },
+];
+
+export const PREVIEW_LEAVE_BALANCES: LeaveBalanceDoc = {
+  balanceId: 'bal-2026',
+  tenantId: 'demo-preview-company',
+  employeeId: 'EMP-1004',
+  leaveYear: 2026,
+  entitlements: {
+    PL: { allocated: 18, used: 4, pending: 2, available: 12 },
+    CL: { allocated: 8, used: 2, pending: 0, available: 6 },
+    SL: { allocated: 10, used: 1, pending: 0, available: 9 },
+    CO: { allocated: 2, used: 0, pending: 0, available: 2 },
+  },
+  updatedByUid: 'demo-hr',
+  updatedAt: '2026-12-15T00:00:00.000Z',
+};
+
+export const PREVIEW_LEAVE_REQUESTS: LeaveRequestDoc[] = [
+  {
+    leaveId: 'lv-1',
+    tenantId: 'demo-preview-company',
+    employeeId: 'EMP-1004',
+    requesterUid: 'preview-employee',
+    leaveType: 'PL',
+    fromDate: '2026-12-23',
+    toDate: '2026-12-24',
+    dayUnit: 'FULL_DAY',
+    halfDaySession: null,
+    days: 2,
+    leaveYear: 2026,
+    reason: 'Family travel before holiday',
+    status: 'PENDING',
+    reviewedByUid: null,
+    reviewedByRole: null,
+    reviewedAt: null,
+    reviewComment: null,
+    cancelledByUid: null,
+    cancelledAt: null,
+    cancellationReason: null,
+    idempotencyKey: 'demo-lv-1',
+    createdAt: '2026-12-16T09:00:00.000Z',
+    updatedAt: '2026-12-16T09:00:00.000Z',
+  },
+  {
+    leaveId: 'lv-2',
+    tenantId: 'demo-preview-company',
+    employeeId: 'EMP-1006',
+    requesterUid: 'preview-emp-6',
+    leaveType: 'CL',
+    fromDate: '2026-12-21',
+    toDate: '2026-12-21',
+    dayUnit: 'FULL_DAY',
+    halfDaySession: null,
+    days: 1,
+    leaveYear: 2026,
+    reason: 'Personal errand',
+    status: 'APPROVED',
+    reviewedByUid: 'preview-manager',
+    reviewedByRole: 'MANAGER',
+    reviewedAt: '2026-12-13T10:00:00.000Z',
+    reviewComment: null,
+    cancelledByUid: null,
+    cancelledAt: null,
+    cancellationReason: null,
+    idempotencyKey: 'demo-lv-2',
+    createdAt: '2026-12-12T09:00:00.000Z',
+    updatedAt: '2026-12-13T10:00:00.000Z',
   },
 ];

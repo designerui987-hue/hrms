@@ -60,11 +60,13 @@ import {
   StatusLabel,
 } from '../ui';
 
+import { LeaveCalendarPanel } from './LeaveCalendarPanel';
+
 interface LiveLeaveViewProps {
   userProfile: UserProfile;
 }
 
-type LeaveTab = 'requests' | 'holidays' | 'admin';
+type LeaveTab = 'requests' | 'calendar' | 'holidays' | 'admin';
 
 function leaveStatusBadge(status: LeaveStatus): {
   tone: 'ok' | 'warn' | 'danger' | 'muted';
@@ -613,6 +615,7 @@ export function LiveLeaveView({ userProfile }: LiveLeaveViewProps) {
           onChange={setTab}
           options={[
             { value: 'requests', label: 'Requests & Approvals' },
+            { value: 'calendar', label: 'Leave Calendar' },
             { value: 'holidays', label: `Holiday Calendar (${holidays.length})` },
             ...(canManagePolicy
               ? [{ value: 'admin' as const, label: 'Policy & Entitlements' }]
@@ -629,6 +632,21 @@ export function LiveLeaveView({ userProfile }: LiveLeaveViewProps) {
           </div>
         )}
       </div>
+
+      {tab === 'calendar' && (
+        <LeaveCalendarPanel
+          requests={requests}
+          holidays={holidays}
+          todayIso={todayIsoIst()}
+          canViewReasons={
+            userProfile.role === 'TENANT_OWNER' ||
+            userProfile.role === 'TENANT_ADMIN' ||
+            userProfile.role === 'HR_ADMIN' ||
+            userProfile.role === 'HR_EXECUTIVE' ||
+            userProfile.role === 'MANAGER'
+          }
+        />
+      )}
 
       {/* TAB 1: Requests & Approvals */}
       {tab === 'requests' && (

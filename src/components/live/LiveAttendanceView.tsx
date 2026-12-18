@@ -56,11 +56,13 @@ import {
   StatusLabel,
 } from '../ui';
 
+import { AttendanceCalendarGrid } from './AttendanceCalendarGrid';
+
 interface LiveAttendanceViewProps {
   userProfile: UserProfile;
 }
 
-type AttendanceTab = 'register' | 'corrections';
+type AttendanceTab = 'register' | 'calendar' | 'corrections';
 
 function attendanceStatusBadge(status: AttendanceStatus): {
   tone: 'ok' | 'warn' | 'danger' | 'accent' | 'muted';
@@ -784,6 +786,19 @@ export function LiveAttendanceView({ userProfile }: LiveAttendanceViewProps) {
 
         <button
           type="button"
+          onClick={() => setActiveTab('calendar')}
+          className={`h-[40px] px-4 text-[13.5px] font-medium inline-flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+            activeTab === 'calendar'
+              ? 'border-[#2b8bf2] text-[#14161c]'
+              : 'border-transparent text-[#7b7f8a] hover:text-[#14161c]'
+          }`}
+        >
+          <Calendar className="w-4 h-4" />
+          <span>Month Calendar</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('corrections')}
           className={`h-[40px] px-4 text-[13.5px] font-medium inline-flex items-center gap-2 border-b-2 transition-colors cursor-pointer ${
             activeTab === 'corrections'
@@ -798,6 +813,10 @@ export function LiveAttendanceView({ userProfile }: LiveAttendanceViewProps) {
           </span>
         </button>
       </div>
+
+      {activeTab === 'calendar' && (
+        <AttendanceCalendarGrid records={records} todayIso={todayIsoIst()} />
+      )}
 
       {/* TAB 1: SCOPED ATTENDANCE REGISTER */}
       {activeTab === 'register' && (

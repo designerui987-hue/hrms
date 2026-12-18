@@ -23,13 +23,29 @@ import {
   SegmentedControl,
   StatusLabel,
 } from '../components/ui';
-import { isEmployeesUiPreviewEnabled, PREVIEW_DASHBOARD_FIXTURES, PREVIEW_ROLE_PROFILES, type PreviewRole } from './previewUtils';
+import {
+  isAttendanceUiPreviewEnabled,
+  isEmployeesUiPreviewEnabled,
+  isLeaveUiPreviewEnabled,
+  PREVIEW_DASHBOARD_FIXTURES,
+  PREVIEW_ROLE_PROFILES,
+  type PreviewRole,
+} from './previewUtils';
+import { AttendancePreviewPanel } from './AttendancePreviewPanel';
 import { EmployeesPreviewPanel } from './EmployeesPreviewPanel';
+import { LeavePreviewPanel } from './LeavePreviewPanel';
+
+function resolveInitialPreviewModule(): 'dashboard' | 'people' | 'attendance' | 'leave' {
+  if (isEmployeesUiPreviewEnabled()) return 'people';
+  if (isAttendanceUiPreviewEnabled()) return 'attendance';
+  if (isLeaveUiPreviewEnabled()) return 'leave';
+  return 'dashboard';
+}
 
 export function DashboardPreviewApp({
-  initialModule = isEmployeesUiPreviewEnabled() ? 'people' : 'dashboard',
+  initialModule = resolveInitialPreviewModule(),
 }: {
-  initialModule?: 'dashboard' | 'people';
+  initialModule?: 'dashboard' | 'people' | 'attendance' | 'leave';
 } = {}) {
   const [previewRole, setPreviewRole] = useState<PreviewRole>('TENANT_ADMIN');
   const [range, setRange] = useState<'today' | 'week' | 'month'>('week');
@@ -99,7 +115,7 @@ function PreviewShellInner({
   onChangeRange,
 }: {
   previewRole: PreviewRole;
-  initialModule: 'dashboard' | 'people';
+  initialModule: 'dashboard' | 'people' | 'attendance' | 'leave';
   onChangeRole: (role: PreviewRole) => void;
   range: 'today' | 'week' | 'month';
   onChangeRange: (r: 'today' | 'week' | 'month') => void;
@@ -164,6 +180,18 @@ function PreviewShellInner({
       >
         {store.activeModule === 'people' ? (
           <EmployeesPreviewPanel
+            previewRole={previewRole}
+            viewerEmployeeId={profile.employeeId}
+            onNotify={(title, detail) => store.pushToast(title, detail)}
+          />
+        ) : store.activeModule === 'attendance' ? (
+          <AttendancePreviewPanel
+            previewRole={previewRole}
+            viewerEmployeeId={profile.employeeId}
+            onNotify={(title, detail) => store.pushToast(title, detail)}
+          />
+        ) : store.activeModule === 'leave' ? (
+          <LeavePreviewPanel
             previewRole={previewRole}
             viewerEmployeeId={profile.employeeId}
             onNotify={(title, detail) => store.pushToast(title, detail)}

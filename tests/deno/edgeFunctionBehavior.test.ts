@@ -1,15 +1,19 @@
 import { assertEquals } from 'jsr:@std/assert@1';
 import {
   auditFailureResponse,
+  buildOriginScopedCorsHeaders,
   canCallerAssignRole,
+  deliverAuthInvitationOrRecovery,
   handleCorsAndMethod,
   isHrOrAdmin,
   isPlatformSuperAdmin,
   isTenantOwnerOrAdmin,
+  parseAllowedAppOrigins,
   resolveAllowListedRedirectUrl,
   sanitizeDbError,
   sha256Hex,
   timingSafeEqualHex,
+  writeAuditLog,
 } from '../../supabase/functions/_shared/auth.ts';
 
 Deno.test('handleCorsAndMethod accepts OPTIONS with CORS headers', async () => {
@@ -431,4 +435,122 @@ Deno.test('Phase 2G.1 bootstrap hash comparison, redirect allow-list, and DB err
   assertEquals(sanitizeDbError({ message: 'BOOTSTRAP_TOKEN_REPLAYED' }, 'fallback').status, 403);
   assertEquals(sanitizeDbError({ message: 'SINGLE_COMPANY_CONSTRAINT' }, 'fallback').status, 409);
   assertEquals(sanitizeDbError({ message: 'LAST_TENANT_ADMIN_PROTECTED' }, 'fallback').status, 409);
+});
+
+Deno.test('Phase 2G.1.1 origin-scoped CORS rejects missing/unapproved Origin and allows approved Origin without wildcard', () => {
+  const allowed = parseAllowedAppOrigins('https://hrms.company.com, http://localhost:3000/');
+  assertEquals(allowed, ['https://hrms.company.com', 'http://localhost:3000']);
+  assertEquals(parseAllowedAppOrigins(''), []);
+
+  const missingOrigin = new Request('https://fn.local/bootstrap', { method: 'POST' });
+  assertEquals(buildOriginScopedCorsHeaders(missingOrigin, allowed), null);
+
+  const evilOrigin = new Request('https://fn.local/bootstrap', {
+    method: 'POST',
+    headers: { origin: 'https://evil.example.com' },
+  });
+  assertEquals(buildOriginScopedCorsHeaders(evilOrigin, allowed), null);
+
+  const approvedOrigin = new Request('https://fn.local/bootstrap', {
+    method: 'POST',
+    headers: { origin: 'https://hrms.company.com' },
+  });
+  const headers = buildOriginScopedCorsHeaders(approvedOrigin, allowed);
+  assertEquals(headers?.['Access-Control-Allow-Origin'], 'https://hrms.company.com');
+  assertEquals(headers?.Vary, 'Origin');
+});
+
+Deno.test('Phase 2G.1.1 deliverAuthInvitationOrRecovery handles fresh invite, unactivated retry, and active conflict', async () => {
+  const makeMockClient = (opts: {
+    inviteError?: { code?: string; message?: string } | null;
+    existingUser?: { uid: string } | null;
+    resetError?: { message: string } | null;
+  }) =>
+    ({
+      auth: {
+        admin: {
+          inviteUserByEmail: async () => ({ data: null, error: opts.inviteError ?? null }),
+        },
+        resetPasswordForEmail: async () => ({ data: null, error: opts.resetError ?? null }),
+      },
+      from: () => ({
+        select: () => ({
+          ilike: () => ({
+            maybeSingle: async () => ({ data: opts.existingUser ?? null, error: null }),
+          }),
+        }),
+      }),
+    }) as unknown as Parameters<typeof deliverAuthInvitationOrRecovery>[0];
+
+  const fresh = await deliverAuthInvitationOrRecovery(makeMockClient({}), {
+    email: 'new.user@company.com',
+    redirectTo: 'https://hrms.company.com/?mode=activate',
+    data: { role: 'EMPLOYEE' },
+  });
+  assertEquals(fresh, { ok: true, deliveryMethod: 'invite' });
+
+  const retryExistingUnactivated = await deliverAuthInvitationOrRecovery(
+    makeMockClient({
+      inviteError: { code: 'email_exists', message: 'User already registered' },
+      existingUser: null,
+    }),
+    {
+      email: 'retry.user@company.com',
+      redirectTo: 'https://hrms.company.com/?mode=activate',
+      data: { role: 'EMPLOYEE' },
+    }
+  );
+  assertEquals(retryExistingUnactivated, { ok: true, deliveryMethod: 'recovery_resend' });
+
+  const alreadyActive = await deliverAuthInvitationOrRecovery(
+    makeMockClient({
+      inviteError: { code: 'email_exists', message: 'User already registered' },
+      existingUser: { uid: '00000000-0000-0000-0000-000000000001' },
+    }),
+    {
+      email: 'active.user@company.com',
+      data: { role: 'EMPLOYEE' },
+    }
+  );
+  assertEquals(alreadyActive.ok, false);
+  if (!alreadyActive.ok) {
+    assertEquals(alreadyActive.code, 'USER_ALREADY_ACTIVE');
+  }
+});
+
+Deno.test('Phase 2G.1.1 writeAuditLog redacts secret, token, and password keys from metadata', async () => {
+  let capturedRow: Record<string, unknown> | null = null;
+  const mockClient = {
+    from: () => ({
+      insert: async (row: Record<string, unknown>) => {
+        capturedRow = row;
+        return { error: null };
+      },
+    }),
+  } as unknown as Parameters<typeof writeAuditLog>[0];
+
+  await writeAuditLog(mockClient, {
+    tenantId: 't1',
+    eventType: 'USER_ACCOUNT_STATUS_UPDATED',
+    outcome: 'SUCCESS',
+    actorUid: 'u1',
+    actorRole: 'TENANT_ADMIN',
+    actorEmployeeId: 'E1',
+    targetResourceType: 'users',
+    targetResourceId: 'u2',
+    metadata: {
+      previousStatus: 'ACTIVE',
+      nextStatus: 'SUSPENDED',
+      password: 'must-be-redacted',
+      bootstrapToken: 'must-be-redacted',
+      secretKey: 'must-be-redacted',
+    },
+  });
+
+  const meta = (capturedRow as unknown as { metadata: Record<string, unknown> }).metadata;
+  assertEquals(meta.previousStatus, 'ACTIVE');
+  assertEquals(meta.nextStatus, 'SUSPENDED');
+  assertEquals('password' in meta, false);
+  assertEquals('bootstrapToken' in meta, false);
+  assertEquals('secretKey' in meta, false);
 });

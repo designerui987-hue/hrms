@@ -102,18 +102,27 @@ test('Edge Functions enforce real Auth email invitations, retire temp passwords,
 
   assert.equal(bootstrapFn.includes('VETANOS_INSTALL_BOOTSTRAP_SECRET'), true);
   assert.equal(bootstrapFn.includes('timingSafeEqualHex'), true);
-  assert.equal(bootstrapFn.includes('inviteUserByEmail'), true);
+  assert.equal(bootstrapFn.includes('deliverAuthInvitationOrRecovery'), true);
   assert.equal(bootstrapFn.includes('rpc_mark_bootstrap_recovery'), true);
 
-  assert.equal(inviteFn.includes('inviteUserByEmail'), true);
+  assert.equal(inviteFn.includes('deliverAuthInvitationOrRecovery'), true);
   assert.equal(inviteFn.includes('resolveAllowListedRedirectUrl'), true);
-  assert.equal(resendFn.includes('inviteUserByEmail'), true);
+  assert.equal(resendFn.includes('deliverAuthInvitationOrRecovery'), true);
 
   assert.equal(provisionFn.includes('410'), true);
   assert.equal(provisionFn.includes('initialPassword'), false);
 
   assert.equal(statusUpdateFn.includes('rpc_guard_account_status_change'), true);
-  assert.equal(statusUpdateFn.includes("adminClient.auth.admin.signOut(targetUid, 'global')"), true);
+  assert.equal(statusUpdateFn.includes('auth.admin.signOut('), false);
+  assert.equal(statusUpdateFn.includes('refreshSessionsRevoked: false'), true);
+  assert.equal(statusUpdateFn.includes('refreshBlockedViaBan: authDisabled'), true);
+
+  assert.equal(bootstrapFn.includes('buildOriginScopedCorsHeaders'), true);
+  assert.equal(bootstrapFn.includes('cf-connecting-ip'), true);
+  assert.equal(bootstrapFn.includes('x-forwarded-for'), false);
+  assert.equal(bootstrapFn.includes('ALLOWED_WORKWEEKS'), true);
+  assert.equal(bootstrapFn.includes('isValidIanaTimezone'), true);
+  assert.equal(bootstrapFn.includes('MAX_BOOTSTRAP_BODY_BYTES'), true);
 
   assert.match(configToml, /\[functions\.getInstallationStatus\]\r?\nverify_jwt = false/);
   assert.match(configToml, /\[functions\.bootstrapCompanyInstallation\]\r?\nverify_jwt = false/);

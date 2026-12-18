@@ -21,6 +21,8 @@
 - Configure Supabase Auth email templates / SMTP and leaked-password protection on the target project plan.
 
 ## 3. Security Limitations & Unresolved Issues
+- **Session Revocation Guarantees (Phase 2G.1.1):** `updateEmployeeAccountStatus` disables sign-in and refresh-token exchange immediately via Supabase Auth `ban_duration: '876000h'` and updates `public.users.status`. It does **not** claim `auth.admin.signOut(uid)` (since the Admin API requires a user JWT rather than a UID). Existing short-lived access tokens remain cryptographically valid until `exp`, while every protected Edge Function (`verifyCaller`) and RLS-protected query rejects `INACTIVE`/`SUSPENDED` profiles immediately. Configuring a shorter JWT expiry in Supabase Auth settings further tightens this window.
+- **Bootstrap Origin & Rate-Limiting (Phase 2G.1.1):** `bootstrapCompanyInstallation` requires `VETANOS_ALLOWED_APP_ORIGINS`, rejects missing/unapproved `Origin` headers with `403` (no wildcard CORS), validates IANA timezone/workweek/payload bounds, and scopes failure rate-limiting to platform-provided `cf-connecting-ip` (or email fallback) rather than a global lockout.
+- **Invitation Retry (Phase 2G.1.1):** `deliverAuthInvitationOrRecovery` handles existing unactivated `auth.users` identities via `resetPasswordForEmail` without creating duplicate Auth users or returning temporary passwords.
 - Supabase leaked-password protection is a hosted Auth setting and cannot be enabled from repository code alone.
 - Mandatory MFA enrollment for `TENANT_ADMIN` is recommended as a follow-up hosted Auth policy.
-- Existing PostgreSQL CI migration replay workflow runs in GitHub Actions on PR/push.

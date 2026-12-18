@@ -86,14 +86,6 @@ Deno.serve(async (req: Request) => {
     return errorResponse('Failed to update authentication status.', 400);
   }
 
-  if (authDisabled && typeof adminClient.auth.admin.signOut === 'function') {
-    try {
-      await adminClient.auth.admin.signOut(targetUid, 'global');
-    } catch {
-      // Non-fatal if session already expired; ban_duration still blocks refresh/sign-in
-    }
-  }
-
   try {
     await writeAuditLog(adminClient, {
       tenantId: caller.tenantId,
@@ -108,6 +100,8 @@ Deno.serve(async (req: Request) => {
       metadata: {
         previousStatus: target.status,
         nextStatus,
+        authDisabled,
+        refreshBlockedViaBan: authDisabled,
         ...(reason ? { reason } : {}),
       },
     });
@@ -126,5 +120,11 @@ Deno.serve(async (req: Request) => {
     previousStatus: target.status,
     status: nextStatus,
     authDisabled,
+    refreshSessionsRevoked: false,
+    refreshBlockedViaBan: authDisabled,
+    immediateAccessBlocked: authDisabled,
+    accessTokenNote: authDisabled
+      ? 'Sign-in and token refresh are blocked immediately via Auth ban; all Edge Functions and RLS queries reject INACTIVE/SUSPENDED profiles immediately even before existing access tokens expire.'
+      : 'Account reactivated and Auth ban cleared.',
   });
 });

@@ -42,7 +42,7 @@ export function canManageTargetAccount(params: {
   return canAssignRole(params.callerRole, params.targetRole);
 }
 
-export const MIN_PASSWORD_LENGTH = 8;
+export const MIN_PASSWORD_LENGTH = 12;
 
 export function validatePasswordStrength(password: string): string | null {
   if (password.length < MIN_PASSWORD_LENGTH) {
@@ -53,6 +53,9 @@ export function validatePasswordStrength(password: string): string | null {
   }
   if (!/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)) {
     return 'Password must include both letters and numbers.';
+  }
+  if (/^(password|vetanos|admin123|12345678)/i.test(password.trim())) {
+    return 'Please choose a stronger passphrase that does not start with a common word.';
   }
   return null;
 }

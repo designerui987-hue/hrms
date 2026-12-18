@@ -384,7 +384,7 @@ test('6. Successful provisioning normalizes email, never persists passwords to F
     (err: unknown) => err instanceof ProvisioningError && err.code === 'invalid-argument'
   );
   assert.ok(validatePasswordStrength('short1') !== null);
-  assert.equal(validatePasswordStrength('VetanOS2026'), null);
+  assert.equal(validatePasswordStrength('TridentWork#2026'), null);
 });
 
 test('7. Failed Firestore profile write automatically deletes (rolls back) the newly created Firebase Auth user', async () => {

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Building2,
   Check,
   Copy,
   Eye,
@@ -17,7 +18,15 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { HALDEN_ASSETS } from '../data/vetanosSeed';
+import { setInitialOrRecoveredPassword } from '../services/authService';
+import {
+  callGetInstallationStatus,
+  type InstallationStatusResponse,
+} from '../services/installationService';
+import { callCompleteEmployeeActivation } from '../services/invitationService';
 import { currentFiscalYearLabelIst, currentMonthLabelIst } from '../utils/istDate';
+import { CompanySetupWizard } from './CompanySetupWizard';
+import { SetPasswordView } from './SetPasswordView';
 
 interface LoginViewProps {
   onBackToLanding: () => void;
@@ -58,6 +67,50 @@ export function LoginView({
 
   const [copiedUid, setCopiedUid] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  const [installationStatus, setInstallationStatus] = useState<InstallationStatusResponse | null>(null);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [passwordFlowMode, setPasswordFlowMode] = useState<'activation' | 'recovery' | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    const hash = window.location.hash.toLowerCase();
+    if (params.get('mode') === 'activate' || hash.includes('type=invite')) {
+      return 'activation';
+    }
+    if (params.get('mode') === 'recovery' || hash.includes('type=recovery')) {
+      return 'recovery';
+    }
+    return null;
+  });
+
+  const refreshInstallationStatus = useCallback(async () => {
+    try {
+      const status = await callGetInstallationStatus();
+      setInstallationStatus(status);
+      if (
+        typeof window !== 'undefined' &&
+        new URLSearchParams(window.location.search).get('mode') === 'setup' &&
+        !status.configured
+      ) {
+        setSetupOpen(true);
+      }
+    } catch {
+      // Keep sign-in usable even if installation status endpoint is not yet deployed
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshInstallationStatus();
+  }, [refreshInstallationStatus]);
+
+  const handleSetPasswordSubmit = async (newPassword: string) => {
+    await setInitialOrRecoveredPassword(newPassword);
+    if (passwordFlowMode === 'activation') {
+      await callCompleteEmployeeActivation();
+    }
+    await refreshProfile();
+    await refreshInstallationStatus();
+  };
 
   const activePayrollMonth = currentMonthLabelIst();
   const activeFiscalYear = currentFiscalYearLabelIst();
@@ -159,7 +212,9 @@ export function LoginView({
             <span className="text-[20px] font-medium tracking-[-0.03em] text-[#14161c]">
               VetanOS
             </span>
-            <span className="hidden sm:inline text-[13px] text-[#7b7f8a]">· Enterprise HRMS</span>
+            <span className="hidden sm:inline text-[13px] text-[#7b7f8a]">
+              · {installationStatus?.companyName || 'Enterprise HRMS'}
+            </span>
           </div>
 
           <button
@@ -172,7 +227,26 @@ export function LoginView({
           </button>
         </header>
 
-        {/* Two-column editorial layout */}
+        {/* Company Setup Wizard or Set/Reset Password Overlay */}
+        {setupOpen && installationStatus?.configured !== true ? (
+          <div className="flex-1 p-6 md:p-10 bg-[#fafbfc]">
+            <CompanySetupWizard
+              installationStatus={installationStatus}
+              onRefreshStatus={refreshInstallationStatus}
+              onBackToLogin={() => setSetupOpen(false)}
+            />
+          </div>
+        ) : passwordFlowMode && firebaseUser ? (
+          <div className="flex-1 p-6 md:p-10 bg-[#fafbfc]">
+            <SetPasswordView
+              mode={passwordFlowMode}
+              email={firebaseUser.email}
+              onSubmitPassword={handleSetPasswordSubmit}
+              onCancelToLogin={() => setPasswordFlowMode(null)}
+            />
+          </div>
+        ) : (
+        /* Two-column editorial layout */
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-12">
           {/* Left column: Visual & Security Context */}
           <div className="lg:col-span-5 border-b lg:border-b-0 lg:border-r border-[#e6e7ea] flex flex-col justify-between p-7 md:p-10 bg-[#fafbfc]">
@@ -265,6 +339,25 @@ export function LoginView({
               </div>
 
               {/* 1. LOADING / RESTORING SESSION */}
+              {installationStatus && !installationStatus.configured && access.liveStatus === 'unauthenticated' && (
+                <div className="mb-5 border border-[#bfdbfe] bg-[#eff6ff] p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 text-[13px] text-[#1e3a8a]">
+                    <Building2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <strong>First-Time Installation ({installationStatus.status}):</strong>{' '}
+                      Complete company setup and invite your first Tenant Administrator.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSetupOpen(true)}
+                    className="h-[34px] px-3.5 bg-[#2b8bf2] hover:bg-[#1f78dc] text-white text-[12.5px] font-medium cursor-pointer"
+                  >
+                    Open Setup Wizard
+                  </button>
+                </div>
+              )}
+
               {access.liveStatus === 'loading' && (
                 <div className="border border-[#e6e7ea] bg-[#fafbfc] p-6 space-y-3">
                   <div className="flex items-center gap-3 text-[#14161c]">
@@ -690,6 +783,7 @@ export function LoginView({
             </div>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

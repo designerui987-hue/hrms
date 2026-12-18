@@ -69,7 +69,7 @@ export function formatAuthError(error: unknown): string {
     return 'Network error while contacting Supabase Authentication. Please check your connection and try again.';
   }
   if (rawCode === 'weak_password' || rawMsg.includes('password')) {
-    return 'Please choose a stronger password (at least 8 characters including letters and numbers).';
+    return 'Please choose a stronger password (at least 12 characters including letters and numbers).';
   }
   return 'Unable to complete authentication request. Please check your connection and try again.';
 }
@@ -205,6 +205,28 @@ export async function changeCurrentUserPassword(
     throw new Error('Current password is incorrect.');
   }
 
+  const { error: updateError } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+  if (updateError) {
+    throw updateError;
+  }
+}
+
+/**
+ * Sets a password on an authenticated invitation-activation or password-recovery
+ * session without requiring an existing password.
+ */
+export async function setInitialOrRecoveredPassword(newPassword: string): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { data: userData } = await supabase.auth.getUser();
+  if (!userData.user || !userData.user.email || !userData.user.email_confirmed_at) {
+    throw new Error('A verified authentication session is required before setting a password.');
+  }
+  const strengthError = validatePasswordStrength(newPassword);
+  if (strengthError) {
+    throw new Error(strengthError);
+  }
   const { error: updateError } = await supabase.auth.updateUser({
     password: newPassword,
   });

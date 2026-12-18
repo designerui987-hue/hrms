@@ -15,18 +15,19 @@ function getFunctionNames(): string[] {
 }
 
 describe('VetanOS Phase 2F — Edge Function Security & Staging Readiness', () => {
-  it('declares verify_jwt = true in supabase/config.toml for all 43 Edge Functions', () => {
+  it('declares verify_jwt = true in supabase/config.toml for all Edge Functions except documented pre-auth setup endpoints', () => {
     const configPath = path.join(ROOT, 'supabase', 'config.toml');
     assert.ok(fs.existsSync(configPath), 'supabase/config.toml must exist');
     const config = fs.readFileSync(configPath, 'utf8');
     const fnNames = getFunctionNames();
-    assert.equal(fnNames.length, 43, 'Expected 43 Edge Functions under supabase/functions');
+    assert.equal(fnNames.length, 45, 'Expected 45 Edge Functions under supabase/functions');
 
+    const preAuthExceptions = new Set(['getInstallationStatus', 'bootstrapCompanyInstallation']);
     for (const fn of fnNames) {
-      const sectionRegex = new RegExp(`\\[functions\\.${fn}\\]\\s*\\r?\\nverify_jwt\\s*=\\s*true`, 'm');
-      assert.match(config, sectionRegex, `supabase/config.toml must enforce verify_jwt = true for ${fn}`);
+      const expectedJwt = preAuthExceptions.has(fn) ? 'false' : 'true';
+      const sectionRegex = new RegExp(`\\[functions\\.${fn}\\]\\s*\\r?\\nverify_jwt\\s*=\\s*${expectedJwt}`, 'm');
+      assert.match(config, sectionRegex, `supabase/config.toml must enforce verify_jwt = ${expectedJwt} for ${fn}`);
     }
-    assert.doesNotMatch(config, /verify_jwt\s*=\s*false/, 'No function may disable verify_jwt without explicit justification');
   });
 
   it('enforces handleCorsAndMethod (OPTIONS/POST) as first operation with no duplicate legacy OPTIONS branches', () => {
@@ -46,6 +47,12 @@ describe('VetanOS Phase 2F — Edge Function Security & Staging Readiness', () =
       if (fn === 'completeEmployeeActivation') {
         assert.match(src, /authData\.user\.email_confirmed_at/, 'completeEmployeeActivation must require confirmed Auth user');
         assert.match(src, /rpc_complete_employee_activation_atomic/, 'completeEmployeeActivation must use atomic activation RPC');
+      } else if (fn === 'getInstallationStatus') {
+        assert.match(src, /from\('installation_state'\)/, 'getInstallationStatus must read installation_state');
+        assert.doesNotMatch(src, /bootstrap_token_hash/, 'getInstallationStatus must never expose bootstrap_token_hash');
+      } else if (fn === 'bootstrapCompanyInstallation') {
+        assert.match(src, /VETANOS_INSTALL_BOOTSTRAP_SECRET/, 'bootstrapCompanyInstallation must require server bootstrap secret');
+        assert.match(src, /rpc_begin_company_bootstrap/, 'bootstrapCompanyInstallation must use atomic bootstrap RPC');
       } else if (fn === 'reviewAttendanceCorrection') {
         assert.match(src, /verifyCaller\(req\)/, 'reviewAttendanceCorrection must call verifyCaller(req)');
         assert.match(src, /rpc_review_attendance_correction_atomic/, 'reviewAttendanceCorrection must use atomic review RPC');

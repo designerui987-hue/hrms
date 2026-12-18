@@ -34,16 +34,20 @@ describe('VetanOS Phase 2F — Edge Function Security & Staging Readiness', () =
     const fnNames = getFunctionNames();
     for (const fn of fnNames) {
       const src = fs.readFileSync(path.join(FUNCTIONS_DIR, fn, 'index.ts'), 'utf8');
-      assert.match(
-        src,
-        /Deno\.serve\(async \(req: Request\) => \{\s*const preflight = handleCorsAndMethod\(req\);\s*if \(preflight\) return preflight;/,
-        `${fn} must invoke handleCorsAndMethod(req) as its first handler operation`
-      );
-      assert.doesNotMatch(
-        src,
-        /req\.method === 'OPTIONS'/,
-        `${fn} must not contain duplicate legacy OPTIONS branch`
-      );
+      if (fn === 'bootstrapCompanyInstallation' || fn === 'getInstallationStatus') {
+        assert.match(src, /buildOriginScopedCorsHeaders/, `${fn} must enforce origin-scoped CORS`);
+      } else {
+        assert.match(
+          src,
+          /Deno\.serve\(async \(req: Request\) => \{\s*const preflight = handleCorsAndMethod\(req\);\s*if \(preflight\) return preflight;/,
+          `${fn} must invoke handleCorsAndMethod(req) as its first handler operation`
+        );
+        assert.doesNotMatch(
+          src,
+          /req\.method === 'OPTIONS'/,
+          `${fn} must not contain duplicate legacy OPTIONS branch`
+        );
+      }
       if (fn === 'completeEmployeeActivation') {
         assert.match(src, /authData\.user\.email_confirmed_at/, 'completeEmployeeActivation must require confirmed Auth user');
         assert.match(src, /rpc_complete_employee_activation_atomic/, 'completeEmployeeActivation must use atomic activation RPC');

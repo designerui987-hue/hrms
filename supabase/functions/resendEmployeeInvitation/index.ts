@@ -1,6 +1,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
   auditFailureResponse,
+  deliverAuthInvitationOrRecovery,
   errorResponse,
   handleCorsAndMethod,
   isHrOrAdmin,
@@ -64,30 +65,30 @@ Deno.serve(async (req: Request) => {
   if (updErr || !updated) return errorResponse('Unable to resend invitation.', 400);
 
   const redirectTo = resolveAllowListedRedirectUrl(req, '/?mode=activate');
-  const { error: authInviteErr } = await adminClient.auth.admin.inviteUserByEmail(
-    String(updated.email),
-    {
-      ...(redirectTo ? { redirectTo } : {}),
-      data: {
-        tenant_id: caller.tenantId,
-        employee_id: updated.employee_id,
-        role: updated.role,
-      },
-    }
-  );
+  const delivery = await deliverAuthInvitationOrRecovery(adminClient, {
+    email: String(updated.email),
+    redirectTo,
+    data: {
+      tenant_id: caller.tenantId,
+      employee_id: updated.employee_id,
+      role: updated.role,
+    },
+  });
 
-  if (authInviteErr) {
+  if (!delivery.ok) {
     await adminClient
       .from('invitations')
       .update({
         status: 'FAILED',
-        last_error_code: 'AUTH_INVITE_DELIVERY_FAILED',
+        last_error_code: delivery.code,
       })
       .eq('id', invitationId)
       .eq('tenant_id', caller.tenantId);
     return errorResponse(
-      'Failed to deliver Supabase Auth invitation email. Invitation marked FAILED for safe retry.',
-      502
+      delivery.code === 'USER_ALREADY_ACTIVE'
+        ? delivery.message
+        : 'Failed to deliver Supabase Auth invitation email. Invitation marked FAILED for safe retry.',
+      delivery.code === 'USER_ALREADY_ACTIVE' ? 409 : 502
     );
   }
 

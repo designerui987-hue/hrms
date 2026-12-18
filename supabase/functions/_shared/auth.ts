@@ -386,3 +386,106 @@ export function resolveAllowListedRedirectUrl(
 
   return undefined;
 }
+
+export function parseAllowedAppOrigins(override?: string): string[] {
+  const raw = override !== undefined ? override : (Deno.env.get('VETANOS_ALLOWED_APP_ORIGINS') ?? '');
+  return raw
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+export function buildOriginScopedCorsHeaders(
+  req: Request,
+  allowedOrigins: readonly string[]
+): Record<string, string> | null {
+  const reqOrigin = (req.headers.get('origin') ?? '').trim().replace(/\/+$/, '');
+  if (!reqOrigin || !allowedOrigins.includes(reqOrigin)) {
+    return null;
+  }
+  return {
+    'Access-Control-Allow-Origin': reqOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin',
+  };
+}
+
+export function scopedJsonResponse(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {}
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+  });
+}
+
+export async function deliverAuthInvitationOrRecovery(
+  adminClient: SupabaseClient,
+  params: {
+    email: string;
+    redirectTo?: string;
+    data: Record<string, unknown>;
+  }
+): Promise<
+  | { ok: true; deliveryMethod: 'invite' | 'recovery_resend' }
+  | { ok: false; code: 'USER_ALREADY_ACTIVE' | 'AUTH_INVITE_DELIVERY_FAILED'; message: string }
+> {
+  const cleanEmail = params.email.trim().toLowerCase();
+  const { error: inviteErr } = await adminClient.auth.admin.inviteUserByEmail(cleanEmail, {
+    ...(params.redirectTo ? { redirectTo: params.redirectTo } : {}),
+    data: params.data,
+  });
+
+  if (!inviteErr) {
+    return { ok: true, deliveryMethod: 'invite' };
+  }
+
+  const errCode = String((inviteErr as { code?: unknown }).code ?? '').toLowerCase();
+  const errMsg = String(inviteErr.message ?? '').toLowerCase();
+  const alreadyRegistered =
+    errCode === 'email_exists' ||
+    errCode === 'user_already_exists' ||
+    /already been registered|already exists/i.test(errMsg);
+
+  if (!alreadyRegistered) {
+    return {
+      ok: false,
+      code: 'AUTH_INVITE_DELIVERY_FAILED',
+      message: 'Supabase Auth invitation email could not be delivered.',
+    };
+  }
+
+  const { data: existingUser } = await adminClient
+    .from('users')
+    .select('uid')
+    .ilike('email', cleanEmail)
+    .maybeSingle();
+
+  if (existingUser) {
+    return {
+      ok: false,
+      code: 'USER_ALREADY_ACTIVE',
+      message: 'An activated VetanOS user profile already exists for this email.',
+    };
+  }
+
+  const { error: resetErr } = await adminClient.auth.resetPasswordForEmail(
+    cleanEmail,
+    params.redirectTo ? { redirectTo: params.redirectTo } : undefined
+  );
+  if (resetErr) {
+    return {
+      ok: false,
+      code: 'AUTH_INVITE_DELIVERY_FAILED',
+      message: 'Existing unactivated Auth identity found, but retry email delivery failed.',
+    };
+  }
+
+  return { ok: true, deliveryMethod: 'recovery_resend' };
+}

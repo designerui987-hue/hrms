@@ -2,6 +2,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import {
   auditFailureResponse,
   canCallerAssignRole,
+  deliverAuthInvitationOrRecovery,
   errorResponse,
   handleCorsAndMethod,
   isHrOrAdmin,
@@ -78,34 +79,57 @@ Deno.serve(async (req: Request) => {
 
   const { data: existingInv } = await adminClient
     .from('invitations')
-    .select('id')
+    .select('id, status, expires_at, attempt_count')
     .eq('tenant_id', caller.tenantId)
     .eq('employee_id', employeeId)
-    .eq('status', 'INVITED')
+    .in('status', ['INVITED', 'FAILED', 'EXPIRED'])
+    .order('created_at', { ascending: false })
+    .limit(1)
     .maybeSingle();
 
-  if (existingInv) {
+  if (
+    existingInv &&
+    existingInv.status === 'INVITED' &&
+    new Date(String(existingInv.expires_at)).getTime() > Date.now()
+  ) {
     return errorResponse('An active invitation already exists for this employee.', 409);
   }
 
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
   const nowIso = new Date().toISOString();
 
-  const { data: inviteRow, error: insErr } = await adminClient
-    .from('invitations')
-    .insert({
-      tenant_id: caller.tenantId,
-      employee_id: employeeId,
-      email: emp.work_email,
-      role,
-      status: 'INVITED',
-      invited_by_uid: caller.uid,
-      expires_at: expiresAt,
-      sent_at: nowIso,
-      attempt_count: 1,
-    })
-    .select('*')
-    .single();
+  const { data: inviteRow, error: insErr } = existingInv
+    ? await adminClient
+        .from('invitations')
+        .update({
+          email: emp.work_email,
+          role,
+          status: 'INVITED',
+          invited_by_uid: caller.uid,
+          expires_at: expiresAt,
+          sent_at: nowIso,
+          attempt_count: Number(existingInv.attempt_count ?? 1) + 1,
+          last_error_code: null,
+        })
+        .eq('id', existingInv.id)
+        .eq('tenant_id', caller.tenantId)
+        .select('*')
+        .single()
+    : await adminClient
+        .from('invitations')
+        .insert({
+          tenant_id: caller.tenantId,
+          employee_id: employeeId,
+          email: emp.work_email,
+          role,
+          status: 'INVITED',
+          invited_by_uid: caller.uid,
+          expires_at: expiresAt,
+          sent_at: nowIso,
+          attempt_count: 1,
+        })
+        .select('*')
+        .single();
 
   if (insErr || !inviteRow) {
     const safe = sanitizeDbError(insErr, 'Failed to create invitation.');
@@ -113,25 +137,23 @@ Deno.serve(async (req: Request) => {
   }
 
   const redirectTo = resolveAllowListedRedirectUrl(req, '/?mode=activate');
-  const { error: authInviteErr } = await adminClient.auth.admin.inviteUserByEmail(
-    String(emp.work_email),
-    {
-      ...(redirectTo ? { redirectTo } : {}),
-      data: {
-        tenant_id: caller.tenantId,
-        employee_id: employeeId,
-        role,
-        display_name: emp.display_name,
-      },
-    }
-  );
+  const delivery = await deliverAuthInvitationOrRecovery(adminClient, {
+    email: String(emp.work_email),
+    redirectTo,
+    data: {
+      tenant_id: caller.tenantId,
+      employee_id: employeeId,
+      role,
+      display_name: emp.display_name,
+    },
+  });
 
-  if (authInviteErr) {
+  if (!delivery.ok) {
     await adminClient
       .from('invitations')
       .update({
         status: 'FAILED',
-        last_error_code: 'AUTH_INVITE_DELIVERY_FAILED',
+        last_error_code: delivery.code,
       })
       .eq('id', inviteRow.id)
       .eq('tenant_id', caller.tenantId);
@@ -147,15 +169,17 @@ Deno.serve(async (req: Request) => {
         targetResourceType: 'invitations',
         targetResourceId: inviteRow.id,
         targetEmployeeId: employeeId,
-        metadata: { assignedRole: role, reasonCode: 'AUTH_INVITE_DELIVERY_FAILED' },
+        metadata: { assignedRole: role, reasonCode: delivery.code },
       });
     } catch {
       // ignore secondary audit error on failed delivery
     }
 
     return errorResponse(
-      'Invitation record was saved as FAILED because the Supabase Auth invitation email could not be delivered. You may retry using Resend Invitation.',
-      502
+      delivery.code === 'USER_ALREADY_ACTIVE'
+        ? delivery.message
+        : 'Invitation record was saved as FAILED because the Supabase Auth invitation email could not be delivered. You may retry using Resend Invitation.',
+      delivery.code === 'USER_ALREADY_ACTIVE' ? 409 : 502
     );
   }
 

@@ -6,6 +6,7 @@ import {
   handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
+  sanitizeDbError,
   verifyCaller,
   writeAuditLog,
   type RoleCode,
@@ -58,26 +59,39 @@ Deno.serve(async (req: Request) => {
     return errorResponse(`Role ${caller.role} cannot manage ${target.role}.`, 403);
   }
 
+  const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 240) : '';
+
+  const { data: guarded, error: guardErr } = await adminClient.rpc('rpc_guard_account_status_change', {
+    p_tenant_id: caller.tenantId,
+    p_target_uid: targetUid,
+    p_next_status: nextStatus,
+  });
+
+  if (guardErr || !guarded) {
+    const safe = sanitizeDbError(guardErr, 'Failed to update profile status.', 400);
+    return errorResponse(safe.message, safe.status);
+  }
+
   const authDisabled = nextStatus !== 'ACTIVE';
   const { error: authErr } = await adminClient.auth.admin.updateUserById(targetUid, {
     ban_duration: authDisabled ? '876000h' : 'none',
   });
   if (authErr) {
+    // Compensate profile status back to previous status
+    await adminClient.rpc('rpc_guard_account_status_change', {
+      p_tenant_id: caller.tenantId,
+      p_target_uid: targetUid,
+      p_next_status: target.status,
+    });
     return errorResponse('Failed to update authentication status.', 400);
   }
 
-  const { error: updErr } = await adminClient
-    .from('users')
-    .update({ status: nextStatus })
-    .eq('uid', targetUid)
-    .eq('tenant_id', caller.tenantId);
-
-  if (updErr) {
-    // Compensate Auth ban state
-    await adminClient.auth.admin.updateUserById(targetUid, {
-      ban_duration: target.status !== 'ACTIVE' ? '876000h' : 'none',
-    });
-    return errorResponse('Failed to update profile status.', 400);
+  if (authDisabled && typeof adminClient.auth.admin.signOut === 'function') {
+    try {
+      await adminClient.auth.admin.signOut(targetUid, 'global');
+    } catch {
+      // Non-fatal if session already expired; ban_duration still blocks refresh/sign-in
+    }
   }
 
   try {
@@ -91,7 +105,11 @@ Deno.serve(async (req: Request) => {
       targetResourceType: 'users',
       targetResourceId: targetUid,
       targetEmployeeId: target.employee_id,
-      metadata: { previousStatus: target.status, nextStatus },
+      metadata: {
+        previousStatus: target.status,
+        nextStatus,
+        ...(reason ? { reason } : {}),
+      },
     });
   } catch (auditErr) {
     console.error('[updateEmployeeAccountStatus] audit write failed:', auditErr);

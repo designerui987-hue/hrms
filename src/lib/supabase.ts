@@ -2,6 +2,22 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let cachedSupabase: SupabaseClient | null = null;
 
+const PRODUCTION_PROJECT_REF = 'umbvibudlumrbhpewgcd';
+
+export function assertSafeEnvironmentTarget(
+  url: string,
+  options: { isDev?: boolean; allowProduction?: boolean } = {}
+): void {
+  const isDev = options.isDev ?? Boolean(import.meta.env?.DEV);
+  const allowProduction =
+    options.allowProduction ?? import.meta.env?.VITE_ALLOW_PRODUCTION_TARGET === 'true';
+  if (isDev && !allowProduction && url.includes(`${PRODUCTION_PROJECT_REF}.supabase.co`)) {
+    throw new Error(
+      `Startup guard blocked local dev execution against production Supabase project (${PRODUCTION_PROJECT_REF}). Configure .env.local for staging or set VITE_ALLOW_PRODUCTION_TARGET=true only for authorized production builds.`
+    );
+  }
+}
+
 export function getSupabaseClient(): SupabaseClient {
   if (cachedSupabase) {
     return cachedSupabase;
@@ -15,6 +31,8 @@ export function getSupabaseClient(): SupabaseClient {
       'Missing Supabase configuration. Please set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in .env.'
     );
   }
+
+  assertSafeEnvironmentTarget(url);
 
   cachedSupabase = createClient(url, key, {
     auth: {
@@ -96,6 +114,51 @@ export async function invokeSupabaseFunction<TReq, TRes>(
               : status === 403
                 ? 'functions/permission-denied'
                 : 'functions/unavailable';
+    throw Object.assign(new Error(message), { code });
+  }
+
+  return data as TRes;
+}
+
+/**
+ * Invokes a pre-authentication public Edge Function (such as getInstallationStatus
+ * or bootstrapCompanyInstallation) without requiring an active user JWT.
+ */
+export async function invokePublicSupabaseFunction<TReq, TRes>(
+  functionName: string,
+  payload: TReq
+): Promise<TRes> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.functions.invoke<TRes>(functionName, {
+    body: payload as Record<string, unknown>,
+  });
+
+  if (error) {
+    const ctx = (error as { context?: Response }).context;
+    const status = typeof ctx?.status === 'number' ? ctx.status : 0;
+    let message = error.message || `Supabase Edge Function (${functionName}) failed.`;
+    if (ctx && typeof ctx.json === 'function') {
+      try {
+        const parsed = (await ctx.json()) as { error?: unknown; message?: unknown };
+        if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+          message = parsed.error.trim();
+        } else if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+          message = parsed.message.trim();
+        }
+      } catch {
+        // ignore non-JSON error body
+      }
+    }
+    const code =
+      status === 429
+        ? 'functions/resource-exhausted'
+        : status === 409
+          ? 'functions/already-exists'
+          : status === 403
+            ? 'functions/permission-denied'
+            : status === 400
+              ? 'functions/invalid-argument'
+              : 'functions/unavailable';
     throw Object.assign(new Error(message), { code });
   }
 

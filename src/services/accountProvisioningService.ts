@@ -28,6 +28,7 @@ export interface ProvisionEmployeeResponse {
 export interface UpdateEmployeeAccountStatusRequest {
   targetUid: string;
   nextStatus: UserAccountStatus;
+  reason?: string;
 }
 
 export interface UpdateEmployeeAccountStatusResponse {
@@ -53,13 +54,13 @@ export function formatProvisioningError(
   const message = error instanceof Error ? error.message : '';
 
   if (code === 'functions/not-found' || code === 'functions/unavailable') {
-    return `The ${functionName} Cloud Function is not deployed or unreachable. Deploy functions (\`firebase deploy --only functions\`) before managing live accounts.`;
+    return `The ${functionName} Edge Function is not deployed or unreachable. Deploy Supabase Edge Functions before managing live accounts.`;
   }
   if (code === 'functions/permission-denied') {
     return message || 'You do not have permission to manage this account, role, or tenant.';
   }
   if (code === 'functions/already-exists') {
-    return message || 'An account with this company email already exists.';
+    return message || 'Operation blocked by an existing conflict (or last active Tenant Admin protection).';
   }
   if (code === 'functions/failed-precondition') {
     return message || 'Account verification preconditions were not satisfied. Please refresh and retry.';
@@ -72,7 +73,7 @@ export function formatProvisioningError(
   }
   return (
     message ||
-    `Unable to reach the ${functionName} Cloud Function. Confirm Cloud Functions have been deployed to Firebase.`
+    `Unable to reach the ${functionName} Edge Function. Confirm Supabase Edge Functions have been deployed.`
   );
 }
 

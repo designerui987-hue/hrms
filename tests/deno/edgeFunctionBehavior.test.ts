@@ -6,7 +6,10 @@ import {
   isHrOrAdmin,
   isPlatformSuperAdmin,
   isTenantOwnerOrAdmin,
+  resolveAllowListedRedirectUrl,
   sanitizeDbError,
+  sha256Hex,
+  timingSafeEqualHex,
 } from '../../supabase/functions/_shared/auth.ts';
 
 Deno.test('handleCorsAndMethod accepts OPTIONS with CORS headers', async () => {
@@ -397,4 +400,35 @@ Deno.test('extractSortedDepartments returns complete sorted departments independ
   const page1 = paginateKeysetRows(allScopedRows.slice(0, 3), 2, (r) => r.department ?? '');
   assertEquals(page1.items.length, 2);
   assertEquals(extractSortedDepartments(allScopedRows), ['Engineering', 'Finance', 'Security']);
+});
+
+Deno.test('Phase 2G.1 bootstrap hash comparison, redirect allow-list, and DB error mapping', async () => {
+  const h1 = await sha256Hex('secret-bootstrap-code-123');
+  const h2 = await sha256Hex('secret-bootstrap-code-123');
+  const h3 = await sha256Hex('wrong-bootstrap-code-456');
+  assertEquals(timingSafeEqualHex(h1, h2), true);
+  assertEquals(timingSafeEqualHex(h1, h3), false);
+  assertEquals(timingSafeEqualHex('', ''), false);
+
+  const allowList = 'https://hrms.example.com,http://localhost:3000';
+  const allowedReq = new Request('https://fn.local/invite', {
+    headers: { origin: 'https://hrms.example.com' },
+  });
+  assertEquals(
+    resolveAllowListedRedirectUrl(allowedReq, '/?mode=activate', allowList),
+    'https://hrms.example.com/?mode=activate'
+  );
+
+  const evilReq = new Request('https://fn.local/invite', {
+    headers: { origin: 'https://evil.attacker.test' },
+  });
+  assertEquals(
+    resolveAllowListedRedirectUrl(evilReq, '/?mode=activate', allowList),
+    'https://hrms.example.com/?mode=activate'
+  );
+
+  assertEquals(sanitizeDbError({ message: 'BOOTSTRAP_ALREADY_CONFIGURED' }, 'fallback').status, 409);
+  assertEquals(sanitizeDbError({ message: 'BOOTSTRAP_TOKEN_REPLAYED' }, 'fallback').status, 403);
+  assertEquals(sanitizeDbError({ message: 'SINGLE_COMPANY_CONSTRAINT' }, 'fallback').status, 409);
+  assertEquals(sanitizeDbError({ message: 'LAST_TENANT_ADMIN_PROTECTED' }, 'fallback').status, 409);
 });

@@ -10,6 +10,9 @@ verify_jwt = true
 [functions.attendanceCheckOut]
 verify_jwt = true
 
+[functions.bootstrapCompanyInstallation]
+verify_jwt = false
+
 [functions.bulkImportEmployees]
 verify_jwt = true
 
@@ -36,6 +39,9 @@ verify_jwt = true
 
 [functions.getAuditLogDetails]
 verify_jwt = true
+
+[functions.getInstallationStatus]
+verify_jwt = false
 
 [functions.getLeaveDashboard]
 verify_jwt = true

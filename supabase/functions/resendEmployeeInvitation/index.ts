@@ -5,6 +5,7 @@ import {
   handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
+  resolveAllowListedRedirectUrl,
   verifyCaller,
   writeAuditLog,
 } from '../_shared/auth.ts';
@@ -61,6 +62,34 @@ Deno.serve(async (req: Request) => {
     .single();
 
   if (updErr || !updated) return errorResponse('Unable to resend invitation.', 400);
+
+  const redirectTo = resolveAllowListedRedirectUrl(req, '/?mode=activate');
+  const { error: authInviteErr } = await adminClient.auth.admin.inviteUserByEmail(
+    String(updated.email),
+    {
+      ...(redirectTo ? { redirectTo } : {}),
+      data: {
+        tenant_id: caller.tenantId,
+        employee_id: updated.employee_id,
+        role: updated.role,
+      },
+    }
+  );
+
+  if (authInviteErr) {
+    await adminClient
+      .from('invitations')
+      .update({
+        status: 'FAILED',
+        last_error_code: 'AUTH_INVITE_DELIVERY_FAILED',
+      })
+      .eq('id', invitationId)
+      .eq('tenant_id', caller.tenantId);
+    return errorResponse(
+      'Failed to deliver Supabase Auth invitation email. Invitation marked FAILED for safe retry.',
+      502
+    );
+  }
 
   try {
     await writeAuditLog(adminClient, {

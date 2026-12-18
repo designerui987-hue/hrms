@@ -6,6 +6,7 @@ import {
   handleCorsAndMethod,
   isHrOrAdmin,
   jsonResponse,
+  resolveAllowListedRedirectUrl,
   sanitizeDbError,
   SUPPORTED_ROLES,
   verifyCaller,
@@ -109,6 +110,53 @@ Deno.serve(async (req: Request) => {
   if (insErr || !inviteRow) {
     const safe = sanitizeDbError(insErr, 'Failed to create invitation.');
     return errorResponse(safe.message, safe.status);
+  }
+
+  const redirectTo = resolveAllowListedRedirectUrl(req, '/?mode=activate');
+  const { error: authInviteErr } = await adminClient.auth.admin.inviteUserByEmail(
+    String(emp.work_email),
+    {
+      ...(redirectTo ? { redirectTo } : {}),
+      data: {
+        tenant_id: caller.tenantId,
+        employee_id: employeeId,
+        role,
+        display_name: emp.display_name,
+      },
+    }
+  );
+
+  if (authInviteErr) {
+    await adminClient
+      .from('invitations')
+      .update({
+        status: 'FAILED',
+        last_error_code: 'AUTH_INVITE_DELIVERY_FAILED',
+      })
+      .eq('id', inviteRow.id)
+      .eq('tenant_id', caller.tenantId);
+
+    try {
+      await writeAuditLog(adminClient, {
+        tenantId: caller.tenantId,
+        eventType: 'EMPLOYEE_INVITED',
+        outcome: 'FAILED',
+        actorUid: caller.uid,
+        actorRole: caller.role,
+        actorEmployeeId: caller.employeeId,
+        targetResourceType: 'invitations',
+        targetResourceId: inviteRow.id,
+        targetEmployeeId: employeeId,
+        metadata: { assignedRole: role, reasonCode: 'AUTH_INVITE_DELIVERY_FAILED' },
+      });
+    } catch {
+      // ignore secondary audit error on failed delivery
+    }
+
+    return errorResponse(
+      'Invitation record was saved as FAILED because the Supabase Auth invitation email could not be delivered. You may retry using Resend Invitation.',
+      502
+    );
   }
 
   try {

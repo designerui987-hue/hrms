@@ -10,6 +10,12 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useRbac } from '../../hooks/useRbac';
+import type { RoleCode } from '../../data/vetanosSeed';
+import {
+  callInviteEmployee,
+  formatInvitationError,
+} from '../../services/invitationService';
+import { getAssignableRoles } from '../../services/provisioningPolicy';
 import {
   EMPLOYMENT_STATUSES,
   EMPLOYMENT_TYPES,
@@ -91,6 +97,7 @@ export function LiveEmployeeDirectoryPanel({
   const canInvite = rbac.can('administration.provision_users', {
     tenantId: callerProfile.tenantId,
   });
+  const assignableRoles = getAssignableRoles(callerProfile.role);
 
   const [employees, setEmployees] = useState<EmployeeDirectoryDto[]>([]);
   const [scope, setScope] = useState<EmployeeListScope>('self');
@@ -132,6 +139,8 @@ export function LiveEmployeeDirectoryPanel({
   const [newEmploymentType, setNewEmploymentType] = useState<EmploymentType>('FULL_TIME');
   const [newEmploymentStatus, setNewEmploymentStatus] = useState<EmploymentStatus>('ACTIVE');
   const [newWorkLocation, setNewWorkLocation] = useState('');
+  const [sendInviteOnCreate, setSendInviteOnCreate] = useState(true);
+  const [inviteRole, setInviteRole] = useState<RoleCode>('EMPLOYEE');
 
   // Drawer & edit / status
   const [selected, setSelected] = useState<EmployeeDirectoryDto | null>(null);
@@ -235,6 +244,18 @@ export function LiveEmployeeDirectoryPanel({
         employmentStatus: newEmploymentStatus,
         workLocation: newWorkLocation.trim(),
       });
+      let inviteNotice = '';
+      if (sendInviteOnCreate && canInvite && assignableRoles.length > 0) {
+        try {
+          await callInviteEmployee({
+            employeeId: created.employeeId,
+            role: inviteRole,
+          });
+          inviteNotice = ` Invitation email sent for role ${inviteRole}.`;
+        } catch (invErr) {
+          inviteNotice = ` Employee created, but invitation email failed (${formatInvitationError(invErr, 'send invitation')}). Retry from Invitations.`;
+        }
+      }
       setCreateOpen(false);
       setNewEmployeeId('');
       setNewFirstName('');
@@ -246,7 +267,7 @@ export function LiveEmployeeDirectoryPanel({
       setNewJoiningDate('');
       setNewWorkLocation('');
       setBanner(
-        `Employee ${created.displayName} (${created.employeeId}) created in ${created.department}.`
+        `Employee ${created.displayName} (${created.employeeId}) created in ${created.department}.${inviteNotice}`
       );
       await loadDirectory();
     } catch (err) {
@@ -662,6 +683,35 @@ export function LiveEmployeeDirectoryPanel({
                 className="w-full h-[36px] px-3 border border-[#e6e7ea]"
               />
             </div>
+            {canInvite && assignableRoles.length > 0 && (
+              <div className="sm:col-span-2 border-t border-[#e6e7ea] pt-3 space-y-2.5">
+                <label className="inline-flex items-center gap-2 text-[12.5px] font-medium text-[#14161c] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sendInviteOnCreate}
+                    onChange={(e) => setSendInviteOnCreate(e.target.checked)}
+                  />
+                  <span>Create &amp; Send VetanOS Login Invitation</span>
+                </label>
+                {sendInviteOnCreate && (
+                  <div>
+                    <label className="block text-[12px] font-medium mb-1">Application Role *</label>
+                    <select
+                      aria-label="Application Role"
+                      value={inviteRole}
+                      onChange={(e) => setInviteRole(e.target.value as RoleCode)}
+                      className="w-full h-[36px] px-3 border border-[#e6e7ea] bg-white"
+                    >
+                      {assignableRoles.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2 border-t border-[#e6e7ea]">

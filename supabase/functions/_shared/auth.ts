@@ -75,6 +75,21 @@ export function sanitizeDbError(
   if (/INVALID_ACTIVATION_IDENTITY/i.test(raw)) {
     return { message: 'Verified authentication is required for activation.', status: 401 };
   }
+  if (/BOOTSTRAP_ALREADY_CONFIGURED/i.test(raw)) {
+    return { message: 'VetanOS installation is already configured. Initial setup is permanently disabled.', status: 409 };
+  }
+  if (/BOOTSTRAP_TOKEN_REPLAYED/i.test(raw)) {
+    return { message: 'This bootstrap authorization code has already been consumed.', status: 403 };
+  }
+  if (/SINGLE_COMPANY_CONSTRAINT/i.test(raw)) {
+    return { message: 'Single-company installation constraint: only one company tenant is permitted.', status: 409 };
+  }
+  if (/LAST_TENANT_ADMIN_PROTECTED/i.test(raw)) {
+    return { message: 'Cannot deactivate or suspend the last active Tenant Administrator.', status: 409 };
+  }
+  if (/INVALID_BOOTSTRAP_TOKEN|INVALID_BOOTSTRAP_PAYLOAD|INVALID_TENANT_ID|INVALID_EMPLOYEE_ID/i.test(raw)) {
+    return { message: 'Invalid company installation bootstrap details.', status: 400 };
+  }
   if (/INVALID_STAGE/i.test(raw)) {
     return { message: 'Operation is not permitted in the current payroll stage.', status: 409 };
   }
@@ -316,4 +331,58 @@ export async function writeAuditLog(
   if (error) {
     throw new Error(`Audit log write failed: ${error.message}`);
   }
+}
+
+export function createServiceRoleAdminClient(): SupabaseClient | null {
+  const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
+  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  if (!supabaseUrl || !serviceRoleKey) return null;
+  return createClient(supabaseUrl, serviceRoleKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+export async function sha256Hex(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length === 0) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export function resolveAllowListedRedirectUrl(
+  req: Request,
+  pathSuffix = '/',
+  allowedOriginsOverride?: string
+): string | undefined {
+  const rawAllowed =
+    allowedOriginsOverride !== undefined
+      ? allowedOriginsOverride
+      : (Deno.env.get('VETANOS_ALLOWED_APP_ORIGINS') ?? '');
+  const allowedOrigins = rawAllowed
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  const reqOrigin = (req.headers.get('origin') ?? '').trim().replace(/\/+$/, '');
+
+  if (allowedOrigins.length > 0) {
+    if (reqOrigin && allowedOrigins.includes(reqOrigin)) {
+      return `${reqOrigin}${pathSuffix}`;
+    }
+    return `${allowedOrigins[0]}${pathSuffix}`;
+  }
+
+  if (reqOrigin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(reqOrigin)) {
+    return `${reqOrigin}${pathSuffix}`;
+  }
+
+  return undefined;
 }

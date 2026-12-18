@@ -10,7 +10,12 @@
   --line: #e6e7ea;
   --paper: #ffffff;
   --surface: #f7f8fa;
-  --backdrop: #bdbdbd;
+  --surface-subtle: #f8fafc;
+  --bg-app: #f4f6f9;
+  --backdrop: #eef1f5;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
   --ease: cubic-bezier(.2, .8, .2, 1);
   --dur-fast: 140ms;
   --dur-base: 180ms;

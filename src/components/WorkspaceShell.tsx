@@ -1,11 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  BarChart3,
+  Bell,
+  Briefcase,
+  Building2,
   CalendarDays,
+  ChevronDown,
   Clock,
   Command,
   ExternalLink,
+  FolderKanban,
   IndianRupee,
+  Laptop,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -13,16 +20,23 @@ import {
   PanelLeftOpen,
   Search,
   ShieldCheck,
+  TrendingUp,
+  UserMinus,
   Users,
   X,
 } from 'lucide-react';
 import { useRbac } from '../hooks/useRbac';
-import { HrmsStore, WorkspaceModule } from '../state/useHrmsStore';
+import {
+  HrmsStore,
+  isLiveWorkspaceModule,
+  type UpcomingWorkspaceModule,
+  WorkspaceModule,
+} from '../state/useHrmsStore';
 import {
   isEmployeeSelfServiceRole,
   isWorkspaceModuleAuthorized,
 } from '../rbac/moduleAccess';
-import { ModalDialog } from './ui';
+import { Avatar, ComingSoonState, ModalDialog, PopoverMenu, ToastViewport } from './ui';
 
 interface WorkspaceShellProps {
   store: HrmsStore;
@@ -32,25 +46,107 @@ interface WorkspaceShellProps {
 
 const SIDEBAR_PREF_KEY = 'vetanos_sidebar_collapsed_v1';
 
-const NAV_ITEMS: Array<{
+export interface ShellNavItem {
   id: WorkspaceModule;
   label: string;
   section: string;
   icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'dashboard', label: 'Overview', section: 'Workspace', icon: LayoutDashboard },
-  { id: 'people', label: 'People & Org', section: 'Core HR', icon: Users },
-  { id: 'attendance', label: 'Attendance', section: 'Time & Leave', icon: Clock },
-  { id: 'leave', label: 'Leave & Holidays', section: 'Time & Leave', icon: CalendarDays },
-  { id: 'payroll', label: 'India Payroll', section: 'Finance & Insights', icon: IndianRupee },
+  comingSoon?: boolean;
+}
+
+export const SHELL_NAV_ITEMS: readonly ShellNavItem[] = [
+  { id: 'dashboard', label: 'Dashboard', section: 'WORKSPACE', icon: LayoutDashboard },
+  { id: 'people', label: 'Employee Management', section: 'PEOPLE', icon: Users },
+  {
+    id: 'recruitment',
+    label: 'Recruitment & Onboarding',
+    section: 'PEOPLE',
+    icon: Briefcase,
+    comingSoon: true,
+  },
+  {
+    id: 'performance',
+    label: 'Performance Management',
+    section: 'PEOPLE',
+    icon: TrendingUp,
+    comingSoon: true,
+  },
+  {
+    id: 'exit',
+    label: 'Exit Management',
+    section: 'PEOPLE',
+    icon: UserMinus,
+    comingSoon: true,
+  },
+  { id: 'attendance', label: 'Attendance & Leave', section: 'TIME & WORK', icon: Clock },
+  { id: 'leave', label: 'Leave & Holidays', section: 'TIME & WORK', icon: CalendarDays },
+  {
+    id: 'timesheets',
+    label: 'Project & Timesheets',
+    section: 'TIME & WORK',
+    icon: FolderKanban,
+    comingSoon: true,
+  },
+  { id: 'payroll', label: 'Payroll', section: 'FINANCE', icon: IndianRupee },
+  {
+    id: 'assets',
+    label: 'Asset Management',
+    section: 'RESOURCES',
+    icon: Laptop,
+    comingSoon: true,
+  },
+  {
+    id: 'reports',
+    label: 'Reports & Analytics',
+    section: 'INSIGHTS',
+    icon: BarChart3,
+    comingSoon: true,
+  },
 ];
 
 const MODULE_TITLES: Record<WorkspaceModule, string> = {
-  dashboard: 'Executive Overview',
-  people: 'People & Org Chart',
-  attendance: 'Attendance & Shifts',
-  leave: 'Leave & Holiday Calendar',
-  payroll: 'India Payroll Pipeline',
+  dashboard: 'Dashboard',
+  people: 'Employee Management',
+  recruitment: 'Recruitment & Onboarding',
+  performance: 'Performance Management',
+  exit: 'Exit Management',
+  attendance: 'Attendance & Leave',
+  leave: 'Leave & Holidays',
+  timesheets: 'Project & Timesheets',
+  payroll: 'Payroll',
+  assets: 'Asset Management',
+  reports: 'Reports & Analytics',
+};
+
+const UPCOMING_MODULE_ROADMAP: Record<
+  UpcomingWorkspaceModule,
+  { description: string; capabilities: string[] }
+> = {
+  recruitment: {
+    description:
+      'Structured hiring pipelines, interview scorecards, and pre-boarding document checklists.',
+    capabilities: ['Job Requisitions', 'Candidate Pipeline', 'Offer Letters', 'Pre-boarding Checklist'],
+  },
+  performance: {
+    description: 'Goal alignment, quarterly check-ins, and manager appraisal cycles.',
+    capabilities: ['OKR & Goal Tracking', 'Self & Manager Reviews', 'Calibration Cycles'],
+  },
+  exit: {
+    description: 'Resignation workflows, notice-period tracking, and clearance checklists.',
+    capabilities: ['Exit Requests', 'Department Clearances', 'Knowledge Handover'],
+  },
+  timesheets: {
+    description: 'Weekly project time logging, billable utilization, and manager approvals.',
+    capabilities: ['Project Allocations', 'Weekly Timesheets', 'Approval Workflows'],
+  },
+  assets: {
+    description: 'Company hardware inventory, employee issuance tracking, and return audits.',
+    capabilities: ['Hardware Register', 'Employee Assignment', 'Return Clearance'],
+  },
+  reports: {
+    description: 'Cross-module workforce, attendance, leave, and payroll export reports.',
+    capabilities: ['Headcount Trends', 'Attendance Summaries', 'Scheduled Exports'],
+  },
 };
 
 export function WorkspaceShell({
@@ -69,34 +165,49 @@ export function WorkspaceShell({
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
   const [cmdSelectedIdx, setCmdSelectedIdx] = useState(0);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [notifications, setNotifications] = useState([
+    {
+      id: 'n1',
+      title: 'Workspace session verified',
+      detail: 'Role-based access controls are active for this tenant.',
+      unread: true,
+    },
+    {
+      id: 'n2',
+      title: 'Stage 1 navigation ready',
+      detail: 'Upcoming modules are marked Coming Soon until their stage rollout.',
+      unread: false,
+    },
+  ]);
 
   const rbac = useRbac();
-  const isEmployeePortal = isEmployeeSelfServiceRole(rbac.principal?.role ?? store.persona.role);
+  const effectiveRole = rbac.principal?.role ?? store.persona.role;
+  const isEmployeePortal = isEmployeeSelfServiceRole(effectiveRole);
   const visibleNavItems = useMemo(() => {
     const employeeOverrides: Partial<Record<WorkspaceModule, { label: string; section: string }>> = {
-      dashboard: { label: 'My Home', section: 'My Workspace' },
-      attendance: { label: 'My Attendance', section: 'My Work' },
-      leave: { label: 'My Leave & Holidays', section: 'My Work' },
-      people: { label: 'My Profile', section: 'My Information' },
-      payroll: { label: 'My Payslips', section: 'My Compensation' },
+      dashboard: { label: 'My Home', section: 'WORKSPACE' },
+      attendance: { label: 'My Attendance', section: 'TIME & WORK' },
+      leave: { label: 'My Leave & Holidays', section: 'TIME & WORK' },
+      people: { label: 'My Profile', section: 'PEOPLE' },
+      payroll: { label: 'My Payslips', section: 'FINANCE' },
     };
-    return NAV_ITEMS.filter((item) =>
-      isWorkspaceModuleAuthorized(
-        item.id,
-        rbac.canAccessModule,
-        rbac.principal?.role ?? store.persona.role
-      )
-    ).map((item) =>
+    return SHELL_NAV_ITEMS.filter((item) => {
+      if (item.comingSoon) {
+        return !isEmployeePortal;
+      }
+      return isWorkspaceModuleAuthorized(item.id, rbac.canAccessModule, effectiveRole);
+    }).map((item) =>
       isEmployeePortal && employeeOverrides[item.id]
         ? { ...item, ...employeeOverrides[item.id] }
         : item
     );
-  }, [isEmployeePortal, rbac, store.persona.role]);
-  const activeModuleAuthorized = isWorkspaceModuleAuthorized(
-    store.activeModule,
-    rbac.canAccessModule,
-    rbac.principal?.role ?? store.persona.role
-  );
+  }, [effectiveRole, isEmployeePortal, rbac]);
+  const activeModuleAuthorized = isLiveWorkspaceModule(store.activeModule)
+    ? isWorkspaceModuleAuthorized(store.activeModule, rbac.canAccessModule, effectiveRole)
+    : !isEmployeePortal;
+  const unreadCount = notifications.filter((n) => n.unread).length;
 
   useEffect(() => {
     try {
@@ -287,6 +398,11 @@ export function WorkspaceShell({
                     <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#2b8bf2]' : 'text-[#7b7f8a]'}`} />
                     {!collapsed && <span className="truncate">{item.label}</span>}
                   </span>
+                  {!collapsed && item.comingSoon && (
+                    <span className="ml-2 px-1.5 py-0.5 rounded bg-[#f3f4f6] text-[#6b7280] text-[10px] font-medium shrink-0">
+                      Soon
+                    </span>
+                  )}
                 </button>
               </React.Fragment>
             );
@@ -408,10 +524,11 @@ export function WorkspaceShell({
               </button>
 
               <div className="flex items-center gap-2 text-[13.5px] min-w-0">
-                <span className="hidden sm:inline text-[#7b7f8a] whitespace-nowrap">
-                  {store.persona.tenantName}
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#f8fafc] border border-[#e6e7ea] text-[12px] text-[#5b6270] whitespace-nowrap">
+                  <Building2 className="w-3.5 h-3.5 text-[#2b8bf2]" />
+                  <span>{store.persona.tenantName || 'VetanOS Company'}</span>
                 </span>
-                <span className="hidden sm:inline text-[#e6e7ea]">/</span>
+                <span className="hidden sm:inline text-[#d1d5db]">/</span>
                 <span className="font-medium text-[#14161c] truncate">
                   {MODULE_TITLES[store.activeModule]}
                 </span>
@@ -419,47 +536,147 @@ export function WorkspaceShell({
             </div>
 
             {/* Right Controls */}
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
               {/* Command Palette Trigger */}
               <button
                 type="button"
+                aria-label="Open global search"
                 onClick={() => {
                   setCmdOpen(true);
                   setCmdQuery('');
                 }}
-                className="hidden md:inline-flex items-center gap-2 h-[36px] px-3 border border-[#e6e7ea] hover:border-[#14161c] text-[13px] text-[#7b7f8a] hover:text-[#14161c] cursor-pointer whitespace-nowrap transition-colors"
+                className="inline-flex items-center gap-2 h-[36px] px-2.5 md:px-3 rounded-[8px] border border-[#e6e7ea] hover:border-[#14161c] text-[13px] text-[#7b7f8a] hover:text-[#14161c] cursor-pointer whitespace-nowrap transition-colors"
               >
                 <Search className="w-3.5 h-3.5" />
-                <span>Quick jump</span>
-                <span className="ml-2 text-[11px] font-medium text-[#14161c] inline-flex items-center gap-0.5">
+                <span className="hidden md:inline">Search</span>
+                <span className="hidden md:inline-flex ml-1 text-[11px] font-medium text-[#14161c] items-center gap-0.5">
                   <Command className="w-3 h-3" />K
                 </span>
               </button>
 
-              {/* Role Display: Live Auth enforces fixed provisioned role */}
-              <div className="flex items-center gap-2">
-                <div
-                  title={`Authenticated role: ${store.persona.role} · Tenant: ${store.tenantId}`}
-                  className="h-[36px] px-3 border border-[#cce2fc] bg-[#f2f7fe] text-[#14161c] text-[12.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#2b8bf2] shrink-0" />
-                  <span className="hidden sm:inline">{store.persona.roleLabel}</span>
-                  <span className="sm:hidden">{store.persona.role}</span>
+              {/* Notification Menu */}
+              <PopoverMenu
+                open={notifOpen}
+                onClose={() => setNotifOpen(false)}
+                panelClassName="w-[300px]"
+                trigger={
+                  <button
+                    type="button"
+                    aria-label="Notifications"
+                    aria-expanded={notifOpen}
+                    onClick={() => {
+                      setNotifOpen((p) => !p);
+                      setProfileOpen(false);
+                    }}
+                    className="relative w-9 h-9 rounded-[8px] border border-[#e6e7ea] hover:border-[#14161c] flex items-center justify-center text-[#14161c] cursor-pointer transition-colors"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadCount > 0 && (
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#2b8bf2]" />
+                    )}
+                  </button>
+                }
+              >
+                <div className="px-3.5 py-2.5 border-b border-[#e6e7ea] flex items-center justify-between">
+                  <span className="text-[12.5px] font-semibold text-[#14161c]">Notifications</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+                      store.pushToast('Notifications marked as read');
+                      setNotifOpen(false);
+                    }}
+                    className="text-[11.5px] text-[#2b8bf2] hover:underline cursor-pointer"
+                  >
+                    Mark all read
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={onSignOut}
-                  className="h-[36px] px-3 border border-[#e6e7ea] hover:border-[#14161c] text-[#14161c] text-[12.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Sign Out</span>
-                </button>
-              </div>
+                <div className="divide-y divide-[#f3f4f6] max-h-[260px] overflow-y-auto">
+                  {notifications.map((n) => (
+                    <div key={n.id} className="px-3.5 py-2.5 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-medium text-[#14161c]">{n.title}</span>
+                        {n.unread && <span className="w-1.5 h-1.5 rounded-full bg-[#2b8bf2]" />}
+                      </div>
+                      <p className="text-[11.5px] text-[#7b7f8a] m-0 leading-snug">{n.detail}</p>
+                    </div>
+                  ))}
+                </div>
+              </PopoverMenu>
+
+              {/* User Profile Menu */}
+              <PopoverMenu
+                open={profileOpen}
+                onClose={() => setProfileOpen(false)}
+                panelClassName="w-[240px]"
+                trigger={
+                  <button
+                    type="button"
+                    aria-label="User profile menu"
+                    aria-expanded={profileOpen}
+                    onClick={() => {
+                      setProfileOpen((p) => !p);
+                      setNotifOpen(false);
+                    }}
+                    className="h-[36px] px-2.5 rounded-[8px] border border-[#e6e7ea] hover:border-[#14161c] bg-white text-[#14161c] text-[12.5px] font-medium inline-flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors"
+                  >
+                    <Avatar name={store.persona.name} size="xs" status="online" />
+                    <span className="hidden sm:inline max-w-[120px] truncate">{store.persona.name}</span>
+                    <ChevronDown className="w-3.5 h-3.5 text-[#7b7f8a]" />
+                  </button>
+                }
+              >
+                <div className="px-3.5 py-3 border-b border-[#e6e7ea] space-y-1">
+                  <div className="text-[13px] font-medium text-[#14161c] truncate">
+                    {store.persona.name}
+                  </div>
+                  <div className="text-[11.5px] text-[#7b7f8a] truncate">{store.persona.email}</div>
+                  <div className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2b8bf2]">
+                    <ShieldCheck className="w-3 h-3" />
+                    <span>{store.persona.roleLabel}</span>
+                  </div>
+                </div>
+                <div className="p-1.5 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      store.setActiveModule('dashboard');
+                      setProfileOpen(false);
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-[6px] text-[12.5px] text-[#14161c] hover:bg-[#f7f8fa] cursor-pointer"
+                  >
+                    Go to Dashboard
+                  </button>
+                  {isWorkspaceModuleAuthorized('people', rbac.canAccessModule, effectiveRole) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        store.setActiveModule('people');
+                        setProfileOpen(false);
+                      }}
+                      className="w-full text-left px-2.5 py-2 rounded-[6px] text-[12.5px] text-[#14161c] hover:bg-[#f7f8fa] cursor-pointer"
+                    >
+                      {isEmployeePortal ? 'My Profile' : 'Employee Management'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      onSignOut();
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-[6px] text-[12.5px] text-[#dc2626] hover:bg-[#fff5f5] inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              </PopoverMenu>
             </div>
           </header>
 
           {/* Active Module Content (RBAC module-access guard) */}
-          <main className="flex-1 p-5 md:p-8 bg-white workspace-main-content">
+          <main className="flex-1 p-4 sm:p-6 md:p-8 bg-[#f4f6f9] overflow-x-hidden workspace-main-content">
             {activeModuleAuthorized ? (
               <motion.div
                 key={store.activeModule}
@@ -467,7 +684,26 @@ export function WorkspaceShell({
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.18, ease: [0.2, 0.8, 0.2, 1] }}
               >
-                {children}
+                {!isLiveWorkspaceModule(store.activeModule) ? (
+                  <ComingSoonState
+                    title={MODULE_TITLES[store.activeModule]}
+                    section={
+                      SHELL_NAV_ITEMS.find((i) => i.id === store.activeModule)?.section ??
+                      'UPCOMING'
+                    }
+                    description={
+                      UPCOMING_MODULE_ROADMAP[store.activeModule as UpcomingWorkspaceModule]
+                        .description
+                    }
+                    plannedCapabilities={
+                      UPCOMING_MODULE_ROADMAP[store.activeModule as UpcomingWorkspaceModule]
+                        .capabilities
+                    }
+                    onBackToDashboard={() => store.setActiveModule('dashboard')}
+                  />
+                ) : (
+                  children
+                )}
               </motion.div>
             ) : (
               <div
@@ -575,33 +811,8 @@ export function WorkspaceShell({
       </ModalDialog>
 
       {/* ================= TOASTS ================= */}
-      <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-[360px] no-print">
-        <AnimatePresence>
-          {store.toasts.map((t) => (
-            <motion.div
-              key={t.id}
-              role="status"
-              initial={{ opacity: 0, y: 10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 6, scale: 0.98 }}
-              transition={{ duration: 0.18, ease: [0.2, 0.8, 0.2, 1] }}
-              className="bg-[#14161c] text-white px-4 py-3 border border-[#2c303a] shadow-[0_14px_34px_rgba(20,22,28,0.28)] flex items-start justify-between gap-3"
-            >
-              <div>
-                <div className="text-[13.5px] font-medium leading-snug">{t.title}</div>
-                {t.detail && <div className="text-[12px] text-white/70 mt-0.5">{t.detail}</div>}
-              </div>
-              <button
-                type="button"
-                onClick={() => store.dismissToast(t.id)}
-                className="text-white/60 hover:text-white cursor-pointer"
-                aria-label="Dismiss notification"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </motion.div>
-          ))}
-        </AnimatePresence>
+      <div className="no-print">
+        <ToastViewport toasts={store.toasts} onDismiss={store.dismissToast} />
       </div>
     </div>
   );

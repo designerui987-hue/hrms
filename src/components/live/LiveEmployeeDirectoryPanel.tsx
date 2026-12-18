@@ -2,13 +2,17 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
   Loader2,
   Mail,
+  Network,
   Pencil,
   RefreshCw,
   Search,
   UserPlus,
 } from 'lucide-react';
+import { buildAuthorizedEmployeeCsv } from '../../services/employeeStage2Utils';
+import { OrgChartPanel } from './OrgChartPanel';
 import { useRbac } from '../../hooks/useRbac';
 import type { RoleCode } from '../../data/vetanosSeed';
 import {
@@ -115,6 +119,7 @@ export function LiveEmployeeDirectoryPanel({
   const [statusFilter, setStatusFilter] = useState<EmploymentStatus | 'ALL'>('ALL');
   const [sortBy, setSortBy] = useState<EmployeeSortField>('name_asc');
   const [departments, setDepartments] = useState<string[]>([]);
+  const [subView, setSubView] = useState<'directory' | 'orgChart'>('directory');
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -439,7 +444,33 @@ export function LiveEmployeeDirectoryPanel({
           <div className="text-[12px] text-[#7b7f8a]">
             Live `/employees` Directory · Scope: <strong className="text-[#14161c] uppercase">{scope}</strong>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSubView((v) => (v === 'directory' ? 'orgChart' : 'directory'))}
+              className="h-[34px] px-3 border border-[#e6e7ea] hover:border-[#14161c] text-[12.5px] font-medium text-[#14161c] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Network className="w-3.5 h-3.5 text-[#2b8bf2]" />
+              <span>{subView === 'directory' ? 'Org Chart' : 'Directory'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={visibleEmployees.length === 0}
+              onClick={() => {
+                const csv = buildAuthorizedEmployeeCsv(visibleEmployees, callerProfile.role);
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `vetanos-employees-${callerProfile.role.toLowerCase()}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="h-[34px] px-3 border border-[#e6e7ea] hover:border-[#14161c] disabled:opacity-50 text-[12.5px] font-medium text-[#14161c] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
             <button
               type="button"
               disabled={loading}
@@ -525,6 +556,8 @@ export function LiveEmployeeDirectoryPanel({
 
       {loading ? (
         <SkeletonKpiStrip count={4} />
+      ) : subView === 'orgChart' ? (
+        <OrgChartPanel employees={visibleEmployees} onSelectEmployee={openDrawer} />
       ) : (
         <DataTable
           rows={visibleEmployees}

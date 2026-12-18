@@ -1,7 +1,11 @@
 import type { RbacModule, RoleCode } from '../../functions/src/rbac';
-import type { WorkspaceModule } from '../state/useHrmsStore';
+import {
+  isLiveWorkspaceModule,
+  type LiveWorkspaceModule,
+  type WorkspaceModule,
+} from '../state/useHrmsStore';
 
-export const MODULE_RBAC_MAP: Readonly<Record<WorkspaceModule, RbacModule>> = {
+export const MODULE_RBAC_MAP: Readonly<Record<LiveWorkspaceModule, RbacModule>> = {
   dashboard: 'dashboard',
   people: 'people',
   attendance: 'attendance',
@@ -31,6 +35,9 @@ export function isWorkspaceModuleAuthorized(
 ): boolean {
   if (isEmployeeSelfServiceRole(role) && !EMPLOYEE_PORTAL_MODULES.has(moduleId)) {
     return false;
+  }
+  if (!isLiveWorkspaceModule(moduleId)) {
+    return !isEmployeeSelfServiceRole(role);
   }
   return canAccessRbacModule(MODULE_RBAC_MAP[moduleId]);
 }

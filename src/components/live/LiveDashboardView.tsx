@@ -102,7 +102,7 @@ export function LiveDashboardView({ userProfile, onNavigate }: LiveDashboardView
     return (
       <div className="space-y-6">
         <PageHeader
-          eyebrow="Workspace Overview · Live Firebase Session"
+          eyebrow="Workspace Overview · Live Supabase Session"
           title="Dashboard Access Restricted"
         />
         <div
@@ -158,7 +158,58 @@ export function LiveDashboardView({ userProfile, onNavigate }: LiveDashboardView
         }
       />
 
-      {/* Error State (Live Firestore read error — never falls back to demo seed data) */}
+      {/* Role-appropriate Quick Actions Bar */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        {model.canProvisionAccounts && (
+          <button
+            type="button"
+            onClick={() => onNavigate('people')}
+            className="h-[36px] px-3.5 rounded-[8px] border border-[#e6e7ea] bg-white hover:border-[#2b8bf2] text-[13px] font-medium text-[#14161c] inline-flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <UserPlus className="w-3.5 h-3.5 text-[#2b8bf2]" />
+            <span>Add Employee</span>
+          </button>
+        )}
+        {rbac.canAccessModule('attendance') && (
+          <button
+            type="button"
+            onClick={() => onNavigate('attendance')}
+            className="h-[36px] px-3.5 rounded-[8px] border border-[#e6e7ea] bg-white hover:border-[#2b8bf2] text-[13px] font-medium text-[#14161c] inline-flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <Clock className="w-3.5 h-3.5 text-[#2b8bf2]" />
+            <span>View Attendance</span>
+          </button>
+        )}
+        {rbac.canAccessModule('leave') && (
+          <button
+            type="button"
+            onClick={() => onNavigate('leave')}
+            className="h-[36px] px-3.5 rounded-[8px] border border-[#e6e7ea] bg-white hover:border-[#2b8bf2] text-[13px] font-medium text-[#14161c] inline-flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <span>Apply Leave</span>
+          </button>
+        )}
+        {rbac.can('leave.approve', { tenantId: userProfile.tenantId }) && (
+          <button
+            type="button"
+            onClick={() => onNavigate('leave')}
+            className="h-[36px] px-3.5 rounded-[8px] border border-[#e6e7ea] bg-white hover:border-[#2b8bf2] text-[13px] font-medium text-[#14161c] inline-flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <span>Review Requests</span>
+          </button>
+        )}
+        {rbac.canAccessModule('payroll') && (
+          <button
+            type="button"
+            onClick={() => onNavigate('payroll')}
+            className="h-[36px] px-3.5 rounded-[8px] border border-[#e6e7ea] bg-white hover:border-[#2b8bf2] text-[13px] font-medium text-[#14161c] inline-flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <span>Open Payroll</span>
+          </button>
+        )}
+      </div>
+
+      {/* Error State (Live read error — never falls back to demo seed data) */}
       {loadError && (
         <div
           role="alert"
@@ -259,7 +310,7 @@ export function LiveDashboardView({ userProfile, onNavigate }: LiveDashboardView
               id: 'self-access-status',
               label: 'Account Access Status',
               value: userProfile.status,
-              sub: 'Synchronized with Firebase Auth',
+              sub: 'Synchronized with Supabase Auth',
               subTone: userProfile.status === 'ACTIVE' ? 'ok' : 'warn',
             },
             {

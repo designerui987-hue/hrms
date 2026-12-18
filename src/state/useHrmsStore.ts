@@ -23,12 +23,20 @@ export {
 
 export type AppView = 'landing' | 'login' | 'workspace';
 export type LiveWorkspaceModule = 'dashboard' | 'people' | 'attendance' | 'leave' | 'payroll';
-export type WorkspaceModule = LiveWorkspaceModule;
+export type UpcomingWorkspaceModule =
+  | 'recruitment'
+  | 'performance'
+  | 'exit'
+  | 'timesheets'
+  | 'assets'
+  | 'reports';
+export type WorkspaceModule = LiveWorkspaceModule | UpcomingWorkspaceModule;
 
 export interface ToastMessage {
   id: string;
   title: string;
   detail?: string;
+  tone?: 'success' | 'info' | 'warning' | 'error';
 }
 
 const LIVE_MODULES: readonly LiveWorkspaceModule[] = [
@@ -86,11 +94,11 @@ export function useHrmsStore(authContext?: HrmsStoreAuthContext) {
   const isEmployeeSelfService = persona.role === 'EMPLOYEE';
 
   const setActiveModule = useCallback((mod: WorkspaceModule) => {
-    setActiveModuleState(isLiveWorkspaceModule(mod) ? mod : 'dashboard');
+    setActiveModuleState(mod);
   }, []);
 
   const openWorkspaceModule = useCallback((mod: WorkspaceModule = 'dashboard') => {
-    setActiveModuleState(isLiveWorkspaceModule(mod) ? mod : 'dashboard');
+    setActiveModuleState(mod);
     setView('workspace');
   }, []);
 

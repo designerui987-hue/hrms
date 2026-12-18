@@ -4,6 +4,7 @@ import {
   AuthUserSummary,
   PasswordResetResult,
   changeCurrentUserPassword,
+  classifyStartupError,
   formatAuthError,
   reloadCurrentAuthUser,
   requestPasswordReset,
@@ -338,6 +339,24 @@ export function resolveWorkspaceAccess(params: {
   };
 }
 
+export function initializeAuthSubscription(params: {
+  subscribe: (
+    onUser: (user: AuthUserSummary | null) => void,
+    onError: (err: unknown) => void
+  ) => () => void;
+  onUser: (user: AuthUserSummary | null) => void;
+  onStartupError: (message: string) => void;
+}): () => void {
+  try {
+    return params.subscribe(params.onUser, (err) => {
+      params.onStartupError(classifyStartupError(err).message);
+    });
+  } catch (err) {
+    params.onStartupError(classifyStartupError(err).message);
+    return () => {};
+  }
+}
+
 export interface AuthContextValue {
   authReady: boolean;
   signingIn: boolean;
@@ -346,6 +365,7 @@ export interface AuthContextValue {
   authenticatedPersona: Persona | null;
   profileResult: ProfileResolutionResult | null;
   authError: string | null;
+  startupError: string | null;
   access: AccessDecision;
   loginWithEmailPassword: (email: string, password: string) => Promise<boolean>;
   sendPasswordReset: (email: string) => Promise<PasswordResetResult>;
@@ -366,6 +386,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<AuthUserSummary | null>(null);
   const [profileResult, setProfileResult] = useState<ProfileResolutionResult | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [startupError, setStartupError] = useState<string | null>(null);
 
   const coordinatorRef = useRef<ProfileRequestCoordinator>(new ProfileRequestCoordinator());
   const lastPassiveRevalidationRef = useRef<number>(0);
@@ -455,21 +476,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const coordinator = new ProfileRequestCoordinator();
     coordinatorRef.current = coordinator;
 
-    const unsubscribe = subscribeToAuthChanges((user) => {
-      coordinator.setActiveUser(user?.uid ?? null);
-      setProfileResult(null);
-      setAuthError(null);
-      setFirebaseUser(user);
-      setAuthReady(true);
+    const unsubscribe = initializeAuthSubscription({
+      subscribe: subscribeToAuthChanges,
+      onUser: (user) => {
+        coordinator.setActiveUser(user?.uid ?? null);
+        setProfileResult(null);
+        setAuthError(null);
+        setStartupError(null);
+        setFirebaseUser(user);
+        setAuthReady(true);
 
-      if (!user) {
-        return;
-      }
+        if (!user) {
+          return;
+        }
 
-      lastPassiveRevalidationRef.current = Date.now();
+        lastPassiveRevalidationRef.current = Date.now();
 
-      // Always revalidate restored sessions against Firebase Auth + Firestore (fails closed if disabled/inactive)
-      void revalidateForUser(user);
+        // Always revalidate restored sessions against Supabase Auth + users profile
+        void revalidateForUser(user);
+      },
+      onStartupError: (message) => {
+        setStartupError(message);
+        setAuthReady(true);
+      },
     });
 
     return () => {
@@ -606,6 +635,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authenticatedPersona,
       profileResult,
       authError,
+      startupError,
       access,
       loginWithEmailPassword,
       sendPasswordReset,
@@ -628,6 +658,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loginWithEmailPassword,
       logout,
       profileResult,
+      startupError,
       refreshProfile,
       refreshVerificationStatus,
       resendVerificationEmail,

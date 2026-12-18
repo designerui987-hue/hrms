@@ -5,9 +5,10 @@
 
 import React, { Suspense, lazy, useEffect, useRef } from 'react';
 import { MotionConfig } from 'motion/react';
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { LandingPage } from './components/LandingPage';
 import { LoginView } from './components/LoginView';
+import { StartupConfigurationErrorScreen } from './components/RootErrorBoundary';
 import { useAuth } from './context/AuthContext';
 import { useRbac } from './hooks/useRbac';
 import { isWorkspaceModuleAuthorized } from './rbac/moduleAccess';
@@ -39,58 +40,6 @@ function ModuleLoadingFallback() {
       <span>Loading VetanOS module...</span>
     </div>
   );
-}
-
-interface ErrorBoundaryState {
-  hasError: boolean;
-  message: string;
-}
-
-class WorkspaceErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  ErrorBoundaryState
-> {
-  constructor(props: { children: React.ReactNode }) {
-    super(props);
-    this.state = { hasError: false, message: '' };
-  }
-
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return {
-      hasError: true,
-      message: error?.message || 'An unexpected application error occurred.',
-    };
-  }
-
-  render() {
-    if (this.state.hasError) {
-      return (
-        <div className="min-h-screen bg-[#bdbdbd] p-[6px] flex items-center justify-center">
-          <div className="max-w-[520px] w-full bg-white border border-[#e6e7ea] p-8 space-y-4">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="w-5 h-5 text-[#dc2626] shrink-0 mt-0.5" />
-              <div>
-                <h1 className="text-[18px] font-medium text-[#14161c] m-0">
-                  Workspace Recovery Required
-                </h1>
-                <p className="text-[13.5px] text-[#7b7f8a] m-0 mt-1.5 leading-relaxed">
-                  {this.state.message}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="h-[40px] px-4 bg-[#2b8bf2] hover:bg-[#1f78dc] text-white text-[13.5px] font-medium cursor-pointer transition-colors"
-            >
-              Reload VetanOS
-            </button>
-          </div>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
 }
 
 function VetanOSAppContent() {
@@ -134,6 +83,10 @@ function VetanOSAppContent() {
     await auth.logout();
     store.setView('login');
   };
+
+  if (auth.startupError) {
+    return <StartupConfigurationErrorScreen message={auth.startupError} />;
+  }
 
   if (store.view === 'landing') {
     return (
@@ -219,9 +172,7 @@ function VetanOSAppContent() {
 export default function App() {
   return (
     <MotionConfig reducedMotion="user">
-      <WorkspaceErrorBoundary>
-        <VetanOSAppContent />
-      </WorkspaceErrorBoundary>
+      <VetanOSAppContent />
     </MotionConfig>
   );
 }

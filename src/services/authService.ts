@@ -235,14 +235,52 @@ export async function setInitialOrRecoveredPassword(newPassword: string): Promis
   }
 }
 
+export interface StartupErrorClassification {
+  kind: 'missing_env' | 'production_guard' | 'session_init';
+  message: string;
+}
+
+export function classifyStartupError(error: unknown): StartupErrorClassification {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  if (/Startup guard blocked local dev execution against production/i.test(raw)) {
+    return {
+      kind: 'production_guard',
+      message:
+        'Local development is blocked from connecting to the production Supabase project by the safety guard. Configure a gitignored .env.local for your staging project and reload.',
+    };
+  }
+  if (/Missing Supabase configuration|VITE_SUPABASE_URL|VITE_SUPABASE_PUBLISHABLE_KEY/i.test(raw)) {
+    return {
+      kind: 'missing_env',
+      message:
+        'Missing Supabase environment configuration. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in .env.local and reload.',
+    };
+  }
+  return {
+    kind: 'session_init',
+    message:
+      'Unable to initialize Supabase Authentication or restore the current session. Verify your environment configuration and network connection, then reload.',
+  };
+}
+
 export function subscribeToAuthChanges(
-  onUserChange: (user: AuthUserSummary | null) => void
+  onUserChange: (user: AuthUserSummary | null) => void,
+  onStartupError?: (error: unknown) => void
 ): () => void {
   const supabase = getSupabaseClient();
 
-  void supabase.auth.getSession().then(({ data }) => {
-    onUserChange(mapSupabaseUser(data.session?.user ?? null));
-  });
+  void supabase.auth
+    .getSession()
+    .then(({ data, error }) => {
+      if (error) {
+        onStartupError?.(error);
+        return;
+      }
+      onUserChange(mapSupabaseUser(data.session?.user ?? null));
+    })
+    .catch((err) => {
+      onStartupError?.(err);
+    });
 
   const { data } = supabase.auth.onAuthStateChange((_event, session) => {
     onUserChange(mapSupabaseUser(session?.user ?? null));
